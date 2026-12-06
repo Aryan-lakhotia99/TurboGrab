@@ -37,6 +37,6 @@ All notable changes to the TurboGrab ecosystem will be documented in this file.
 
 ### Initial Release
 - Multi-threaded 16-worker HTTP Range accelerator with dynamic work-stealing.
-- YouTube 1080p/4K audio/video stream merger via FFmpeg 9.0.2.
+- YouTube 1080p/4K audio/video stream merger via FFmpeg.
 - Manifest V3 browser extension with floating Genesis Grab-Chip.
 - Native Electron desktop interface with Genesis design system.
