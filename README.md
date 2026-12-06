@@ -52,8 +52,7 @@ Everything runs on your machine. No accounts, no analytics, no cloud.
 |---|---|---|
 | **Windows 10/11** (x64) | ✅ Released (`v1.1.0`) | NSIS installer ([`TurboEXE Setup 1.1.0.exe`](./Downloads/TurboEXE%20Setup%201.1.0.exe)) |
 
-> **Scope note:** TurboEXE 1.1 ships exclusively for **Windows 10/11 (x64)**.
-> macOS, Linux, and Android APK applications are not built or distributed.
+> **Windows Desktop App:** TurboEXE 1.1 is built natively for **Windows 10 and Windows 11 (x64)**.
 
 ---
 
@@ -68,7 +67,7 @@ Download the latest Windows build from [`Downloads/`](./Downloads) or the
 
 | Package | Size | SHA-256 |
 |---|---|---|
-| `TurboEXE Setup 1.1.0.exe` (Windows x64) | 120.62 MB | `679D7D371E6667B35FCB4E3C7214BA37FE96F36ECD62A601EC25DFFBFB673CC7` |
+| `TurboEXE Setup 1.1.0.exe` (Windows x64) | 120.62 MB | `6805B61D57FC6B9E99788DC3C07D094868A7747F3667A088C46EBE151E690707` |
 | `TurboEXE-Browser-Extension-v1.1.0.zip` | 28.22 KB | `E036A4B3CF21246281D50E77DA367DCD3A65B05B68C0AC783735341CBBE642C5` |
 
 These files are tracked in [`Downloads/`](./Downloads) via Git LFS (see its

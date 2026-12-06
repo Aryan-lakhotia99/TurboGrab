@@ -31,7 +31,7 @@ assert(winBrowsers.some(b => b.id === 'brave'), 'Windows catalog must include Br
 assert(winBrowsers.some(b => b.id === 'opera'), 'Windows catalog must include Opera');
 
 const origPlatform = browserDetector.platform;
-browserDetector.platform = 'linux';
+browserDetector.platform = 'unsupported';
 assert.deepStrictEqual(browserDetector.getBrowserDefinitions(), [], 'Non-Windows platforms must return empty catalog');
 browserDetector.platform = origPlatform;
 console.log(`  ✓ Windows browser catalog verified (${winBrowsers.length} browsers)`);

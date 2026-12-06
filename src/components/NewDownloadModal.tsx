@@ -285,7 +285,7 @@ export const NewDownloadModal: React.FC<NewDownloadModalProps> = ({
                 type="text"
                 value={filename}
                 onChange={(e) => setFilename(e.target.value)}
-                placeholder="e.g. archlinux-2026.08.iso"
+                placeholder="e.g. windows-installer-2026.exe"
                 className={`w-full px-3 py-2 text-xs font-mono rounded-btn border outline-none transition-all ${
                   isDark
                     ? 'border-gray-700 bg-gray-950 text-gray-100 focus:border-genesis-primary'

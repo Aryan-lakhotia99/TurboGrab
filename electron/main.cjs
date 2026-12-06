@@ -771,11 +771,9 @@ app.on('window-all-closed', () => {
   })();
   if (stayInTray) return;
 
-  if (process.platform !== 'darwin') {
-    isQuitting = true;
-    closeWsServer();
-    app.quit();
-  }
+  isQuitting = true;
+  closeWsServer();
+  app.quit();
 });
 
 app.on('will-quit', () => {

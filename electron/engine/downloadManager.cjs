@@ -43,7 +43,7 @@ function isGoogleVideoPlaybackUrl(rawUrl) {
   return rawUrl.toLowerCase().includes('googlevideo.com/videoplayback');
 }
 
-// Cross-platform filename sanitization (strips path traversal, control chars, OS-invalid chars, reserved names)
+// Windows filename sanitization (strips path traversal, control chars, OS-invalid chars, reserved names)
 function sanitizeFilename(rawName, fallback = `download_${Date.now()}`) {
   if (!rawName || typeof rawName !== 'string') return fallback;
   let name = rawName;
@@ -2831,7 +2831,6 @@ class DownloadManager {
     try {
       if (action === 'shutdown') {
         if (process.platform === 'win32') spawn('shutdown', ['/s', '/t', '30'], { detached: true, stdio: 'ignore' }).unref();
-        else if (process.platform === 'linux') spawn('shutdown', ['-h', '+1'], { detached: true, stdio: 'ignore' }).unref();
       } else if (action === 'sleep') {
         if (process.platform === 'win32') spawn('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0'], { detached: true, stdio: 'ignore' }).unref();
       }

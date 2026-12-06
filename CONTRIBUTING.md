@@ -41,8 +41,8 @@ Thank you for your interest in contributing to **TurboGrab**! We welcome bug rep
    ```bash
    npm test
    ```
-   All four suites (engine, cross-platform, file types, location prompt) must
-   pass. CI runs them on Ubuntu, Windows, and macOS for every PR.
+   All four suites (engine, Windows browsers, file types, location prompt) must
+   pass. CI runs them on Windows (`windows-latest`) for every PR.
 
 ---
 
@@ -67,7 +67,7 @@ Thank you for your interest in contributing to **TurboGrab**! We welcome bug rep
    * `feat: add new download schedule queue`
    * `fix: handle edge case in range stream chunk stitching`
    * `docs: update IPC channel specification`
-4. **Testing**: Ensure that all automated tests pass (`npm test`) before opening a PR. CI must be green on all three platforms (Ubuntu, Windows, macOS).
+4. **Testing**: Ensure that all automated tests pass (`npm test`) before opening a PR. CI must be green on Windows (`windows-latest`).
 5. **Code of Conduct**: By participating in this project you agree to abide by our [Code of Conduct](CODE_OF_CONDUCT.md).
 6. **Security**: Never fix security vulnerabilities in a public PR — report them privately per [SECURITY.md](.github/SECURITY.md).
 

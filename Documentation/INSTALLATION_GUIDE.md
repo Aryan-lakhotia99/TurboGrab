@@ -1,10 +1,8 @@
 # TurboEXE 1.1 — Windows Desktop Installation & Deployment Guide
 
-## 1. Supported Operating Systems
+## 1. Supported Operating System
 TurboEXE 1.1 is built exclusively for **Windows Desktop**:
 - **Windows**: Windows 10 and Windows 11 (x64)
-
-*(macOS, Linux, and Android APK packages are not distributed.)*
 
 ---
 

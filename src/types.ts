@@ -134,7 +134,7 @@ export interface ScheduledTask {
 }
 
 export interface SystemInfo {
-  platform: 'win32' | 'darwin' | 'linux' | string;
+  platform: 'win32' | string;
   osName: string;
   osRelease: string;
   arch: string;

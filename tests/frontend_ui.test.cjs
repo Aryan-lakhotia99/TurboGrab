@@ -94,9 +94,9 @@ async function runUiTests() {
     getAllDownloads: async () => [
       {
         id: 'dl_done',
-        url: 'https://cdn.example.com/ubuntu.iso',
-        filename: 'ubuntu-24.04.iso',
-        destination_path: 'C:\\Downloads\\ubuntu.iso',
+        url: 'https://cdn.example.com/windows-sdk-2026.iso',
+        filename: 'windows-sdk-2026.iso',
+        destination_path: 'C:\\Downloads\\windows-sdk-2026.iso',
         total_bytes: 1000,
         downloaded_bytes: 1000,
         speed_bps: 0,
@@ -169,16 +169,16 @@ async function runUiTests() {
   await flush();
 
   assert.ok(container.textContent.includes('Extension Bridge: 127.0.0.1:48123'), 'ExtensionBridgeStatus must be mounted');
-  assert.ok(container.textContent.includes('ubuntu-24.04.iso') && container.textContent.includes('archive-backup.zip'), 'Dashboard shows both downloads initially');
+  assert.ok(container.textContent.includes('windows-sdk-2026.iso') && container.textContent.includes('archive-backup.zip'), 'Dashboard shows both downloads initially');
 
   // Filter Dashboard via Navbar search
   const searchInput = container.querySelector('input[placeholder="Search downloads..."]');
   assert.ok(searchInput, 'Navbar search input exists');
   await act(async () => { setInputValue(searchInput, 'archive'); });
-  assert.ok(!container.textContent.includes('ubuntu-24.04.iso'), 'Dashboard search filters out non-matching item');
+  assert.ok(!container.textContent.includes('windows-sdk-2026.iso'), 'Dashboard search filters out non-matching item');
   assert.ok(container.textContent.includes('archive-backup.zip'), 'Dashboard search retains matching item');
   await act(async () => { setInputValue(searchInput, ''); });
-  assert.ok(container.textContent.includes('ubuntu-24.04.iso'), 'Clearing search restores full Dashboard list');
+  assert.ok(container.textContent.includes('windows-sdk-2026.iso'), 'Clearing search restores full Dashboard list');
 
   // Toggle Dark Mode -> verify documentElement classList and persisted setting
   const darkBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent.includes('Dark Mode'));
