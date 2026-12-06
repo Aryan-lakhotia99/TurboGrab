@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+
+PackageIdentifier: TurboEXE.TurboEXE
+PackageVersion: 1.1.0
+PackageLocale: en-US
+Publisher: TurboEXE Contributors
+PublisherUrl: https://github.com/Aryan-lakhotia99/TurboGrab
+PublisherSupportUrl: https://github.com/Aryan-lakhotia99/TurboGrab/issues
+Author: TurboEXE Contributors
+PackageName: TurboEXE
+PackageUrl: https://github.com/Aryan-lakhotia99/TurboGrab
+License: MIT
+LicenseUrl: https://github.com/Aryan-lakhotia99/TurboGrab/blob/main/LICENSE
+ShortDescription: High-speed Windows download accelerator with 16-stream parallel HTTP Range downloads, byte-level pause/resume, and browser extension integration.
+Moniker: turboexe
+Tags:
+  - download-manager
+  - download-accelerator
+  - browser-extension
+  - windows
+  - open-source
+ReleaseNotesUrl: https://github.com/Aryan-lakhotia99/TurboGrab/releases/tag/v1.1.0
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0

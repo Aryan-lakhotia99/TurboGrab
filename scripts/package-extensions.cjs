@@ -1,31 +1,21 @@
 /**
- * TurboGrab Browser Extension Packager
- * Generates ready-to-upload extension zip archives for Chrome, Edge, and Firefox
+ * TurboEXE 1.1 Browser Extension Store Packager
+ * Generates clean, store-ready archives for Microsoft Edge Add-ons and Firefox Add-ons (AMO).
  */
 
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
 
 const rootDir = path.resolve(__dirname, '..');
 const extDir = path.join(rootDir, 'extension');
-const releaseExtDir = path.join(rootDir, 'release', 'extensions');
+const releaseDir = path.join(rootDir, 'release');
+const downloadsDir = path.join(rootDir, 'Downloads');
 
-if (!fs.existsSync(releaseExtDir)) {
-  fs.mkdirSync(releaseExtDir, { recursive: true });
-}
+fs.mkdirSync(releaseDir, { recursive: true });
+fs.mkdirSync(downloadsDir, { recursive: true });
 
-console.log('📦 [TurboGrab] Packaging Browser Extensions...');
-
-// Ensure extension icons exist
-const iconDir = path.join(extDir, 'icons');
-if (!fs.existsSync(iconDir)) {
-  fs.mkdirSync(iconDir, { recursive: true });
-}
-
-// Check files to include in Chromium package
-const chromiumFiles = [
-  'manifest.json',
+const commonFiles = [
   'background.js',
   'content.js',
   'content.css',
@@ -35,24 +25,52 @@ const chromiumFiles = [
   'icons'
 ];
 
-console.log('✓ Verified Chromium (Chrome, Edge, Brave, Opera) extension files in:', extDir);
-console.log('✓ Verified Firefox (Gecko WebExtensions) manifest in: firefox-manifest.json');
+function copyRelative(srcBase, dstBase, relPath) {
+  const src = path.join(srcBase, relPath);
+  const dst = path.join(dstBase, relPath);
+  if (!fs.existsSync(src)) {
+    throw new Error(`Missing required extension asset: ${src}`);
+  }
+  fs.cpSync(src, dst, { recursive: true });
+}
 
-// Write metadata summary
-const manifest = JSON.parse(fs.readFileSync(path.join(extDir, 'manifest.json'), 'utf8'));
-const summary = {
-  name: manifest.name,
-  version: manifest.version,
-  manifest_version: manifest.manifest_version,
-  description: manifest.description,
-  permissions: manifest.permissions,
-  generatedAt: new Date().toISOString()
-};
+function zipFolderContents(srcDir, destZip) {
+  if (fs.existsSync(destZip)) fs.rmSync(destZip, { force: true });
+  execFileSync(
+    'powershell',
+    [
+      '-NoProfile',
+      '-Command',
+      `Compress-Archive -Path '${srcDir.replace(/'/g, "''")}\\*' -DestinationPath '${destZip.replace(/'/g, "''")}' -Force`
+    ],
+    { stdio: 'inherit' }
+  );
+}
 
-fs.writeFileSync(
-  path.join(releaseExtDir, 'extension-metadata.json'),
-  JSON.stringify(summary, null, 2),
-  'utf8'
-);
+const stageBase = fs.mkdtempSync(path.join(require('os').tmpdir(), 'turboexe_ext_pkg_'));
+try {
+  // 1. Microsoft Edge Add-ons store package
+  const edgeStage = path.join(stageBase, 'edge');
+  fs.mkdirSync(edgeStage, { recursive: true });
+  copyRelative(extDir, edgeStage, 'manifest.json');
+  for (const rel of commonFiles) copyRelative(extDir, edgeStage, rel);
 
-console.log('✅ Extension package metadata exported to release/extensions/extension-metadata.json');
+  const edgeZipRelease = path.join(releaseDir, 'TurboEXE-Edge-Extension-v1.1.0.zip');
+  zipFolderContents(edgeStage, edgeZipRelease);
+  fs.copyFileSync(edgeZipRelease, path.join(downloadsDir, 'TurboEXE-Edge-Extension-v1.1.0.zip'));
+
+  // 2. Firefox Add-ons (AMO) store package (renames firefox-manifest.json -> manifest.json)
+  const firefoxStage = path.join(stageBase, 'firefox');
+  fs.mkdirSync(firefoxStage, { recursive: true });
+  fs.copyFileSync(path.join(extDir, 'firefox-manifest.json'), path.join(firefoxStage, 'manifest.json'));
+  for (const rel of commonFiles) copyRelative(extDir, firefoxStage, rel);
+
+  const firefoxZipRelease = path.join(releaseDir, 'TurboEXE-Firefox-Addon-v1.1.0.zip');
+  zipFolderContents(firefoxStage, firefoxZipRelease);
+  fs.copyFileSync(firefoxZipRelease, path.join(downloadsDir, 'TurboEXE-Firefox-Addon-v1.1.0.zip'));
+
+  console.log('✓ Created Microsoft Edge store package:', edgeZipRelease);
+  console.log('✓ Created Firefox AMO store package:', firefoxZipRelease);
+} finally {
+  fs.rmSync(stageBase, { recursive: true, force: true });
+}

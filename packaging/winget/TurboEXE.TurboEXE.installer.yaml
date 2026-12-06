@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+
+PackageIdentifier: TurboEXE.TurboEXE
+PackageVersion: 1.1.0
+InstallerType: nullsoft
+Scope: user
+UpgradeBehavior: install
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/Aryan-lakhotia99/TurboGrab/releases/download/v1.1.0/TurboEXE.Setup.1.1.0.exe
+    InstallerSha256: 6805B61D57FC6B9E99788DC3C07D094868A7747F3667A088C46EBE151E690707
+ManifestType: installer
+ManifestVersion: 1.9.0
