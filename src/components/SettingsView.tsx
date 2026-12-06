@@ -359,12 +359,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
             <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
-                checked={settings.minimize_to_tray === 'true'}
+                checked={settings.minimize_to_tray !== 'false'}
                 onChange={(e) => handleChange('minimize_to_tray', e.target.checked ? 'true' : 'false')}
                 className="h-4 w-4 rounded text-genesis-primary focus:ring-genesis-primary"
               />
               <span className={`font-medium ${isDark ? 'text-gray-200' : 'text-genesis-text-primary'}`}>
-                Keep background engine running when window is minimized
+                Keep running in background (System Tray) when minimized or closed
+              </span>
+            </label>
+
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.start_with_windows !== 'false'}
+                onChange={(e) => handleChange('start_with_windows', e.target.checked ? 'true' : 'false')}
+                className="h-4 w-4 rounded text-genesis-primary focus:ring-genesis-primary"
+              />
+              <span className={`font-medium ${isDark ? 'text-gray-200' : 'text-genesis-text-primary'}`}>
+                Start silently in background when Windows signs in
               </span>
             </label>
           </div>

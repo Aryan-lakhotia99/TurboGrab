@@ -27,12 +27,84 @@ const browserDetector = require('./engine/browserDetector.cjs');
 
 let mainWindow = null;
 let tray = null;
+let trayTooltipTimer = null;
+let hasShownTrayNotice = false;
 let isQuitting = false;
 let isPromptListenerReady = false;
 let latestBridgeStatus = { bound: false, port: BRIDGE_PORT, pid: process.pid };
 const pendingPromptQueue = [];
 const MAX_PENDING_PROMPTS = 50;
 const VITE_DEV_URL = process.env.VITE_DEV_SERVER_URL || 'http://localhost:1420/';
+const START_IN_BACKGROUND = process.argv.includes('--background') || process.argv.includes('--hidden');
+
+// Minimal 16x16 indigo PNG fallback so tray creation never fails if icon files are unavailable
+const FALLBACK_TRAY_ICON_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAWUlEQVR42mNgGGjACMWMWPxfSEgIGz98+BAbHyf+8OGDLwMDA3Y+Li4un0EMwM2Pnz9/fsbGR8kPnz59wiYOk4crQMn4cE0yB2I2ZGF8eYCNj1+C0A0AAK+kJ2xG6lZ7AAAAAElFTkSuQmCC';
+
+function syncAutoStartSetting(enabled) {
+  if (process.platform !== 'win32' || process.env.TURBOGRAB_HEADLESS_TEST === '1') {
+    return;
+  }
+  try {
+    const args = app.isPackaged ? ['--background'] : [path.resolve(__dirname, '..'), '--background'];
+    app.setLoginItemSettings({
+      openAtLogin: Boolean(enabled),
+      path: process.execPath,
+      args
+    });
+  } catch (err) {
+    console.warn('[TurboGrab AutoStart Notice]:', err.message);
+  }
+}
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return createWindow();
+  }
+  try {
+    mainWindow.setSkipTaskbar(false);
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  } catch (_) {}
+  return Promise.resolve();
+}
+
+function hideWindowToTray(event) {
+  const t = createTrayIfNeeded();
+  if (!t) return false;
+  if (event) event.preventDefault();
+  try {
+    mainWindow.setSkipTaskbar(true);
+    mainWindow.hide();
+    if (!hasShownTrayNotice && process.platform === 'win32') {
+      hasShownTrayNotice = true;
+      try {
+        t.displayBalloon({
+          iconType: 'info',
+          title: 'TurboEXE Running in Background',
+          content: 'Downloads and browser interception stay active in the system tray.'
+        });
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return true;
+}
+
+function updateTrayTooltip() {
+  if (!tray) return;
+  try {
+    const stats = downloadManager.getStats();
+    const active = Number(stats && stats.active_downloads) || 0;
+    const speedBps = Number(stats && stats.global_speed_bps) || 0;
+    if (active > 0) {
+      const speedMb = (speedBps / (1024 * 1024)).toFixed(2);
+      tray.setToolTip(`TurboEXE 1.1 • ${active} active (${speedMb} MB/s) — Background`);
+    } else {
+      tray.setToolTip(`TurboEXE 1.1 • Running in background (127.0.0.1:${BRIDGE_PORT})`);
+    }
+  } catch (_) {}
+}
 
 function getUnpackedRoot() {
   if (app.isPackaged) {
@@ -150,27 +222,22 @@ function createTrayIfNeeded() {
     const iconCandidates = [
       path.join(getExtensionDir(), 'icons', 'icon32.png'),
       path.join(getExtensionDir(), 'icons', 'icon48.png'),
+      path.join(getExtensionDir(), 'icons', 'icon16.png'),
       path.join(getExtensionDir(), 'icons', 'icon128.png')
     ];
     const iconPath = iconCandidates.find((p) => fs.existsSync(p));
-    if (!iconPath) return null;
-
-    const image = nativeImage.createFromPath(iconPath);
-    if (image.isEmpty()) return null;
+    let image = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createFromDataURL(FALLBACK_TRAY_ICON_DATA_URL);
+    if (!image || image.isEmpty()) {
+      image = nativeImage.createFromDataURL(FALLBACK_TRAY_ICON_DATA_URL);
+    }
 
     tray = new Tray(image);
-    tray.setToolTip('TurboGrab • Smart Download Manager');
+    updateTrayTooltip();
     const contextMenu = Menu.buildFromTemplate([
       {
-        label: 'Show TurboGrab',
+        label: 'Open TurboEXE',
         click: () => {
-          if (!mainWindow) {
-            createWindow().catch(() => {});
-          } else {
-            if (mainWindow.isMinimized()) mainWindow.restore();
-            mainWindow.show();
-            mainWindow.focus();
-          }
+          showMainWindow().catch(() => {});
         }
       },
       { type: 'separator' },
@@ -184,7 +251,7 @@ function createTrayIfNeeded() {
       },
       { type: 'separator' },
       {
-        label: 'Quit TurboGrab',
+        label: 'Exit Completely',
         click: () => {
           isQuitting = true;
           app.quit();
@@ -192,15 +259,16 @@ function createTrayIfNeeded() {
       }
     ]);
     tray.setContextMenu(contextMenu);
-    tray.on('double-click', () => {
-      if (!mainWindow) {
-        createWindow().catch(() => {});
-      } else {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.show();
-        mainWindow.focus();
-      }
+    tray.on('click', () => {
+      showMainWindow().catch(() => {});
     });
+    tray.on('double-click', () => {
+      showMainWindow().catch(() => {});
+    });
+    if (!trayTooltipTimer) {
+      trayTooltipTimer = setInterval(updateTrayTooltip, 3000);
+      if (trayTooltipTimer.unref) trayTooltipTimer.unref();
+    }
     return tray;
   } catch (err) {
     console.warn('[TurboGrab Tray Notice]:', err.message);
@@ -308,12 +376,8 @@ async function createWindow() {
 
   mainWindow.on('minimize', (event) => {
     try {
-      if (db.getSetting('minimize_to_tray') === 'true') {
-        const t = createTrayIfNeeded();
-        if (t) {
-          event.preventDefault();
-          mainWindow.hide();
-        }
+      if (db.getSetting('minimize_to_tray') !== 'false') {
+        hideWindowToTray(event);
       }
     } catch (_) {}
   });
@@ -321,12 +385,8 @@ async function createWindow() {
   mainWindow.on('close', (event) => {
     if (!isQuitting) {
       try {
-        if (db.getSetting('minimize_to_tray') === 'true') {
-          const t = createTrayIfNeeded();
-          if (t) {
-            event.preventDefault();
-            mainWindow.hide();
-          }
+        if (db.getSetting('minimize_to_tray') !== 'false') {
+          hideWindowToTray(event);
         }
       } catch (_) {}
     }
@@ -345,11 +405,10 @@ async function createWindow() {
   }
 }
 
-app.on('second-instance', () => {
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
+app.on('second-instance', (_event, commandLine) => {
+  const launchedHidden = Array.isArray(commandLine) && (commandLine.includes('--background') || commandLine.includes('--hidden'));
+  if (!launchedHidden) {
+    showMainWindow().catch(() => {});
   }
 });
 
@@ -384,10 +443,13 @@ app.whenReady().then(async () => {
     return;
   }
 
-  // Create tray icon if minimize_to_tray is enabled
+  // Create tray icon & sync Windows background startup like IDM
   try {
-    if (db.getSetting('minimize_to_tray') === 'true') {
+    if (db.getSetting('minimize_to_tray') !== 'false') {
       createTrayIfNeeded();
+    }
+    if (app.isPackaged) {
+      syncAutoStartSetting(db.getSetting('start_with_windows') !== 'false');
     }
   } catch (_) {}
 
@@ -395,17 +457,15 @@ app.whenReady().then(async () => {
   setInterceptHandler((payload) => {
     if (!payload || !payload.url) return false;
 
-    if (!mainWindow) {
+    if (!mainWindow || mainWindow.isDestroyed()) {
       enqueuePendingPrompt(payload);
       if (app.isReady()) {
-        createWindow().catch(() => {});
+        showMainWindow().catch(() => {});
       }
       return true;
     }
 
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
+    showMainWindow().catch(() => {});
 
     if (isPromptListenerReady && !mainWindow.webContents.isLoading()) {
       mainWindow.webContents.send('prompt-download-location', payload);
@@ -595,9 +655,20 @@ app.whenReady().then(async () => {
       });
     } else if (key === 'minimize_to_tray' && String(value) === 'true') {
       createTrayIfNeeded();
-    } else if (key === 'minimize_to_tray' && String(value) === 'false' && tray) {
-      try { tray.destroy(); } catch (_) {}
-      tray = null;
+    } else if (key === 'minimize_to_tray' && String(value) === 'false') {
+      if (tray) {
+        try { tray.destroy(); } catch (_) {}
+        tray = null;
+      }
+      if (trayTooltipTimer) {
+        clearInterval(trayTooltipTimer);
+        trayTooltipTimer = null;
+      }
+      if (mainWindow && !mainWindow.isVisible()) {
+        showMainWindow().catch(() => {});
+      }
+    } else if (key === 'start_with_windows') {
+      syncAutoStartSetting(String(value) !== 'false');
     }
     return true;
   });
@@ -741,21 +812,27 @@ app.whenReady().then(async () => {
     return getExtensionDir();
   });
 
-  // 3. Create native desktop window
-  await createWindow();
+  // 3. Create native desktop window unless explicitly started in background tray mode
+  const allowTray = (() => {
+    try { return db.getSetting('minimize_to_tray') !== 'false'; } catch (_) { return true; }
+  })();
+  if (!START_IN_BACKGROUND || !allowTray) {
+    await createWindow();
+  } else {
+    console.log(`[TurboGrab] Running silently in Windows system tray (Bridge 127.0.0.1:${BRIDGE_PORT})`);
+  }
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow().catch(() => {});
-    } else if (mainWindow) {
-      mainWindow.show();
-      mainWindow.focus();
-    }
+    showMainWindow().catch(() => {});
   });
 });
 
 app.on('before-quit', () => {
   isQuitting = true;
+  if (trayTooltipTimer) {
+    clearInterval(trayTooltipTimer);
+    trayTooltipTimer = null;
+  }
   try { downloadManager.bulkPause(); } catch (_) {}
   try { downloadManager.dispose(); } catch (_) {}
   if (tray) {
@@ -767,7 +844,7 @@ app.on('before-quit', () => {
 
 app.on('window-all-closed', () => {
   const stayInTray = (() => {
-    try { return db.getSetting('minimize_to_tray') === 'true' && Boolean(tray) && !isQuitting; } catch (_) { return false; }
+    try { return db.getSetting('minimize_to_tray') !== 'false' && Boolean(tray) && !isQuitting; } catch (_) { return false; }
   })();
   if (stayInTray) return;
 
@@ -777,6 +854,10 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+  if (trayTooltipTimer) {
+    clearInterval(trayTooltipTimer);
+    trayTooltipTimer = null;
+  }
   try { downloadManager.dispose(); } catch (_) {}
   closeWsServer();
 });

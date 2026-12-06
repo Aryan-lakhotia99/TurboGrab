@@ -207,6 +207,7 @@ function initSchema() {
     { key: 'clipboard_monitor', value: 'true' },
     { key: 'speed_limit_bps', value: '0' },
     { key: 'minimize_to_tray', value: 'true' },
+    { key: 'start_with_windows', value: 'true' },
     { key: 'notify_on_complete', value: 'true' },
     { key: 'auto_intercept_browser', value: 'true' },
     { key: 'ask_download_location', value: 'true' }

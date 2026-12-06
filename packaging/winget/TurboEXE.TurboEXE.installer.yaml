@@ -8,6 +8,6 @@ UpgradeBehavior: install
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/Aryan-lakhotia99/TurboGrab/releases/download/v1.1.0/TurboEXE.Setup.1.1.0.exe
-    InstallerSha256: 6805B61D57FC6B9E99788DC3C07D094868A7747F3667A088C46EBE151E690707
+    InstallerSha256: 54C5CEC47E5305BCE983A83B51B999B7E81362EDF162EDB3942FD413E5CCBA7B
 ManifestType: installer
 ManifestVersion: 1.9.0

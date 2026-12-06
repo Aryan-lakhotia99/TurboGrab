@@ -603,6 +603,34 @@ async function runAuditTests() {
     } else {
       assert.notStrictEqual(devFailExit.code, 0, `Missing dev server should exit non-zero (output=${devFailExit.output})`);
       console.log(`  PASS: Electron exited cleanly (code=${devFailExit.code}) instead of hanging open broken`);
+
+      // Also verify --background keeps bridge alive silently in system tray without opening UI window
+      const bgProc = spawn(electronBin, ['electron/main.cjs', '--background'], {
+        cwd: path.resolve(__dirname, '..'),
+        env: {
+          ...process.env,
+          TURBOGRAB_MODE: 'production',
+          TURBOGRAB_HEADLESS_TEST: '1'
+        },
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+      let bgOut = '';
+      bgProc.stdout.on('data', (c) => { bgOut += c.toString(); });
+      bgProc.stderr.on('data', (c) => { bgOut += c.toString(); });
+      try {
+        await waitFor(async () => {
+          const p = await wsServer.probeExistingBridge(300);
+          return p.reachable && p.isTurboGrab;
+        }, 10000, '--background bridge online');
+        assert.strictEqual(bgProc.exitCode, null, 'Background mode process must stay alive in tray');
+        console.log('  PASS: Electron --background keeps WebSocket bridge active silently in tray');
+      } finally {
+        try { bgProc.kill('SIGTERM'); } catch (_) {}
+        await new Promise((r) => {
+          bgProc.once('close', r);
+          setTimeout(() => { try { bgProc.kill('SIGKILL'); } catch (_) {} r(); }, 2500);
+        });
+      }
     }
 
     console.log('\n================================================================');

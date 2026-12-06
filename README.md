@@ -45,7 +45,7 @@ TurboEXE 1.1 is a fast, modern, 100% local **IDM alternative for Windows** built
 
 | Package | Version | Size | SHA-256 Checksum | Download |
 |---|---|---|---|---|
-| **Windows x64 Installer** | `v1.1.0` | `120.62 MB` | `6805B61D57FC6B9E99788DC3C07D094868A7747F3667A088C46EBE151E690707` | [Download `.exe`](https://github.com/Aryan-lakhotia99/TurboGrab/releases/download/v1.1.0/TurboEXE.Setup.1.1.0.exe) |
+| **Windows x64 Installer** | `v1.1.0` | `120.62 MB` | `54C5CEC47E5305BCE983A83B51B999B7E81362EDF162EDB3942FD413E5CCBA7B` | [Download `.exe`](https://github.com/Aryan-lakhotia99/TurboGrab/releases/download/v1.1.0/TurboEXE.Setup.1.1.0.exe) |
 | **Microsoft Edge Extension** | `v1.1.0` | `24.94 KB` | `88059367B40A0AB23902F454A4747C4B771EFBC91F32FB48A6149FCFEAEEF222` | [`Downloads/TurboEXE-Edge-Extension-v1.1.0.zip`](./Downloads/TurboEXE-Edge-Extension-v1.1.0.zip) |
 | **Firefox Add-on (AMO)** | `v1.1.0` | `24.99 KB` | `B3FE48B6678BADB594E92FB17A3110AFED031CB4E1E3EB0DA34F493191CFC476` | [`Downloads/TurboEXE-Firefox-Addon-v1.1.0.zip`](./Downloads/TurboEXE-Firefox-Addon-v1.1.0.zip) |
 
