@@ -1,6 +1,6 @@
 @echo off
 title TurboGrab Desktop + Direct Chrome Integration
-cd /d "%~dp0"
+cd /d "%~dp0\.."
 
 echo ======================================================================
 echo    TurboGrab Smart Download Manager
@@ -8,15 +8,35 @@ echo    Direct Chrome Integration ^& Startup Engine
 echo ======================================================================
 echo.
 
-echo [1/3] Clearing any stale processes on port 48123...
-for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":48123" ^| findstr "LISTENING"') do taskkill /f /pid %%a >nul 2>&1
-taskkill /F /IM electron.exe >nul 2>&1
+if not exist "node_modules\" (
+    echo [0/3] Installing Node.js dependencies for first run...
+    call npm install
+    if errorlevel 1 goto DONE
+)
+if not exist "dist\index.html" (
+    echo [0/3] Building production UI bundle ^(first-time setup^)...
+    call npm run build
+    if errorlevel 1 goto DONE
+)
+
+echo [1/3] Checking bridge port 127.0.0.1:48123...
+powershell -NoProfile -Command "try { $r = Invoke-RestMethod -Uri 'http://127.0.0.1:48123/health' -TimeoutSec 1; if ($r.engine -like 'TurboGrab*') { exit 10 } else { exit 20 } } catch { exit 0 }"
+if errorlevel 20 (
+    echo [ERROR] Port 127.0.0.1:48123 is already occupied by another application.
+    echo Please close the conflicting service and retry.
+    goto DONE
+)
+if errorlevel 10 (
+    echo [Notice] TurboGrab Desktop is already running on 127.0.0.1:48123. Reusing existing bridge.
+    goto LAUNCH_CHROME
+)
 
 echo [2/3] Launching TurboGrab Desktop Application in background...
-start "" npm start
+start "" cmd /c "npm run start:prod"
 
+:LAUNCH_CHROME
 echo [3/3] Preparing Direct Chrome Integration with Extension...
-set "EXT_DIR=%~dp0extension"
+set "EXT_DIR=%cd%\extension"
 
 REM Locate Google Chrome installation
 set "CHROME_EXE="

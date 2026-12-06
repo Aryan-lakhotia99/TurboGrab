@@ -60,9 +60,28 @@ export interface DownloadItem {
   cookies?: string;
   referrer?: string;
   user_agent?: string;
+  authorization?: string;
   created_at: number;
   updated_at: number;
   completed_at?: number | null;
+}
+
+export interface InterceptPayload {
+  url: string;
+  filename?: string;
+  title?: string;
+  filesize?: number;
+  destination_folder?: string;
+  cookies?: string;
+  referrer?: string;
+  user_agent?: string;
+  userAgent?: string;
+  authorization?: string;
+  is_stream?: boolean;
+  isStream?: boolean;
+  connections?: number;
+  mode?: 'normal' | 'high_speed' | 'smart';
+  quality?: string;
 }
 
 export interface EngineStats {

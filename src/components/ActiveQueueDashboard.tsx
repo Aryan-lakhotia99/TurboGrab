@@ -22,7 +22,8 @@ import {
   ShieldCheck,
   Eye,
   ArrowUpDown,
-  FileText
+  FileText,
+  RotateCcw
 } from 'lucide-react';
 
 interface ActiveQueueDashboardProps {
@@ -31,6 +32,7 @@ interface ActiveQueueDashboardProps {
   searchQuery: string;
   onPause: (id: string) => void;
   onResume: (id: string) => void;
+  onRetry: (id: string) => void;
   onCancel: (id: string, deleteFile?: boolean) => void;
   onOpenFolder: (filepath: string) => void;
   onOpenFile: (filepath: string) => void;
@@ -47,6 +49,7 @@ export const ActiveQueueDashboard: React.FC<ActiveQueueDashboardProps> = ({
   searchQuery,
   onPause,
   onResume,
+  onRetry,
   onCancel,
   onOpenFolder,
   onOpenFile,
@@ -86,26 +89,29 @@ export const ActiveQueueDashboard: React.FC<ActiveQueueDashboardProps> = ({
   });
 
   const formatBytes = (bytes: number) => {
-    if (bytes === 0) return '0 B';
+    if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
     const k = 1024;
     const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
     return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`;
   };
 
   const formatSpeed = (bps: number) => {
-    if (bps === 0) return '-- MB/s';
+    if (!Number.isFinite(bps) || bps <= 0) return '-- MB/s';
     const mbps = bps / (1024 * 1024);
     if (mbps < 1) return `${(bps / 1024).toFixed(1)} KB/s`;
     return `${mbps.toFixed(1)} MB/s`;
   };
 
   const formatEta = (seconds: number) => {
-    if (!seconds || seconds <= 0 || !isFinite(seconds)) return '--';
-    if (seconds < 60) return `${Math.round(seconds)}s`;
-    const m = Math.floor(seconds / 60);
-    const s = Math.round(seconds % 60);
-    return `${m}m ${s}s`;
+    if (!Number.isFinite(seconds) || seconds <= 0) return '--';
+    const total = Math.round(seconds);
+    if (total < 60) return `${total}s`;
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    if (m < 60) return `${m}m ${s}s`;
+    const h = Math.floor(m / 60);
+    return `${h}h ${m % 60}m`;
   };
 
   const getStatusBadge = (status: TaskStatus) => {
@@ -248,9 +254,10 @@ export const ActiveQueueDashboard: React.FC<ActiveQueueDashboardProps> = ({
         <div className="space-y-3">
           {filteredDownloads.map((item) => {
             const isExpanded = expandedHeatmapId === item.id;
-            const pct = item.total_bytes > 0
-              ? Math.min(100, (item.downloaded_bytes / item.total_bytes) * 100)
+            const rawPct = item.total_bytes > 0
+              ? (item.downloaded_bytes / item.total_bytes) * 100
               : (item.status === 'completed' ? 100 : 0);
+            const pct = Number.isFinite(rawPct) ? Math.min(100, Math.max(0, rawPct)) : 0;
 
             return (
               <div
@@ -312,28 +319,28 @@ export const ActiveQueueDashboard: React.FC<ActiveQueueDashboardProps> = ({
                     <div className="text-right">
                       <div className={`text-[10px] leading-none ${isDark ? 'text-gray-500' : 'text-genesis-text-secondary'}`}>Progress</div>
                       <div className={`font-bold mt-0.5 ${isDark ? 'text-gray-200' : 'text-genesis-text-primary'}`}>
-                        {formatBytes(item.downloaded_bytes)} / {item.total_bytes > 0 ? formatBytes(item.total_bytes) : 'Dynamic'}
+                        {formatBytes(item.downloaded_bytes)} / {item.total_bytes > 0 ? formatBytes(item.total_bytes) : (item.status === 'completed' ? formatBytes(item.downloaded_bytes) : 'Unknown')}
                       </div>
                     </div>
 
                     <div className="text-right min-w-[70px]">
                       <div className={`text-[10px] leading-none ${isDark ? 'text-gray-500' : 'text-genesis-text-secondary'}`}>Speed</div>
                       <div className="font-bold text-emerald-500 mt-0.5">
-                        {formatSpeed(item.speed_bps)}
+                        {item.status === 'completed' || item.status === 'error' ? '--' : formatSpeed(item.speed_bps)}
                       </div>
                     </div>
 
                     <div className="text-right min-w-[50px]">
                       <div className={`text-[10px] leading-none ${isDark ? 'text-gray-500' : 'text-genesis-text-secondary'}`}>ETA</div>
                       <div className={`mt-0.5 ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
-                        {formatEta(item.eta_seconds)}
+                        {item.status === 'completed' ? 'Done' : formatEta(item.eta_seconds)}
                       </div>
                     </div>
                   </div>
 
                   {/* Right: Actions */}
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {/* Pause / Resume */}
+                    {/* Pause / Resume / Retry */}
                     {item.status === 'downloading' || item.status === 'demuxing' ? (
                       <button
                         onClick={() => onPause(item.id)}
@@ -344,7 +351,16 @@ export const ActiveQueueDashboard: React.FC<ActiveQueueDashboardProps> = ({
                       >
                         <Pause className="h-4 w-4" />
                       </button>
-                    ) : item.status === 'paused' || item.status === 'error' || item.status === 'queued' ? (
+                    ) : item.status === 'error' ? (
+                      <button
+                        onClick={() => onRetry(item.id)}
+                        className="px-2.5 py-1 rounded-btn bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-medium inline-flex items-center gap-1 transition-all"
+                        title="Retry Download"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Retry</span>
+                      </button>
+                    ) : item.status === 'paused' || item.status === 'queued' ? (
                       <button
                         onClick={() => onResume(item.id)}
                         className={`p-1.5 rounded-btn transition-all ${
@@ -417,11 +433,31 @@ export const ActiveQueueDashboard: React.FC<ActiveQueueDashboardProps> = ({
                   </div>
                 </div>
 
+                {/* Actionable Error Message Banner */}
+                {item.status === 'error' && (
+                  <div className={`mx-4 mb-3 px-3 py-2 rounded-panel border text-xs flex items-center justify-between gap-3 ${
+                    isDark
+                      ? 'bg-red-950/40 border-red-900/60 text-red-300'
+                      : 'bg-red-50 border-red-200 text-red-700'
+                  }`}>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      <span className="truncate" title={item.error_message || 'Download failed'}>
+                        {item.error_message || 'Download failed due to a network or server error.'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
                 {/* Progress Bar Line */}
                 <div className={`w-full h-1 overflow-hidden ${isDark ? 'bg-gray-800' : 'bg-gray-100'}`}>
                   <div
                     className={`h-full transition-all duration-300 ${
-                      item.status === 'completed' ? 'bg-emerald-500' : 'bg-genesis-primary'
+                      item.status === 'completed'
+                        ? 'bg-emerald-500'
+                        : item.status === 'error'
+                        ? 'bg-red-500'
+                        : 'bg-genesis-primary'
                     }`}
                     style={{ width: `${pct}%` }}
                   />
@@ -440,10 +476,13 @@ export const ActiveQueueDashboard: React.FC<ActiveQueueDashboardProps> = ({
                     </div>
 
                     <div className="grid grid-cols-16 gap-1">
-                      {item.segments.map((s) => {
-                        const sPct = s.end_byte > s.start_byte
-                          ? Math.min(100, Math.max(0, ((s.current_offset - s.start_byte) / (s.end_byte - s.start_byte)) * 100))
+                      {(item.segments || []).map((s) => {
+                        const rawSegPct = s.is_completed
+                          ? 100
+                          : s.end_byte > s.start_byte
+                          ? ((s.current_offset - s.start_byte) / (s.end_byte - s.start_byte)) * 100
                           : 0;
+                        const sPct = Number.isFinite(rawSegPct) ? Math.min(100, Math.max(0, rawSegPct)) : 0;
 
                         return (
                           <div

@@ -15,9 +15,10 @@ interface SettingsViewProps {
   isDark: boolean;
   onOpenFolder: (path: string) => void;
   onOpenWizard?: () => void;
+  onSettingsUpdated?: () => void;
 }
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder, onOpenWizard }) => {
+export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder, onOpenWizard, onSettingsUpdated }) => {
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
@@ -35,6 +36,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
     for (const [k, v] of Object.entries(settings)) {
       await api.setSetting(k, v);
     }
+    if (onSettingsUpdated) onSettingsUpdated();
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
@@ -45,14 +47,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
       const res = await api.checkForUpdates();
       setUpdateStatus(`Version ${res.currentVersion} • ${res.releaseNotes}`);
     } catch (_) {
-      setUpdateStatus('TurboGrab is running the latest version (v1.0.0).');
+      setUpdateStatus('TurboEXE is running the latest version (v1.1.0).');
     } finally {
       setIsCheckingUpdate(false);
     }
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-y-auto bg-genesis-background p-6 space-y-6">
+    <div className={`flex-1 flex flex-col h-full overflow-y-auto p-6 space-y-6 ${
+      isDark ? 'bg-gray-950 text-gray-100' : 'bg-genesis-background text-genesis-text-primary'
+    }`}>
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
@@ -60,10 +64,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
             <Settings className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="font-display font-bold text-lg text-genesis-text-primary">
+            <h1 className={`font-display font-bold text-lg ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`}>
               Preferences & System Engine Settings
             </h1>
-            <p className="text-xs text-genesis-text-secondary">
+            <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
               Tune parallel work-stealing, clipboard interceptor, and download storage targets.
             </p>
           </div>
@@ -80,38 +84,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
 
       <div className="grid grid-cols-2 gap-6">
         {/* Engine & Concurrency Settings */}
-        <div className="p-5 rounded-card border border-genesis-border bg-white shadow-sm space-y-4">
-          <div className="flex items-center gap-2 border-b border-genesis-border pb-3">
+        <div className={`p-5 rounded-card border shadow-sm space-y-4 ${
+          isDark ? 'border-gray-800 bg-gray-900' : 'border-genesis-border bg-white'
+        }`}>
+          <div className={`flex items-center gap-2 border-b pb-3 ${isDark ? 'border-gray-800' : 'border-genesis-border'}`}>
             <Sliders className="h-4 w-4 text-genesis-primary" />
-            <h2 className="font-display font-bold text-sm text-genesis-text-primary">
+            <h2 className={`font-display font-bold text-sm ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`}>
               Transfer Engine & Threads
             </h2>
           </div>
 
           <div className="space-y-3 text-xs">
             <div className="space-y-1">
-              <label className="font-semibold text-genesis-text-primary block">
+              <label className={`font-semibold block ${isDark ? 'text-gray-200' : 'text-genesis-text-primary'}`}>
                 Acceleration Mode
               </label>
               <select
                 value={settings.download_mode || 'smart'}
                 onChange={(e) => handleChange('download_mode', e.target.value)}
-                className="w-full px-3 py-2 rounded border border-genesis-border outline-none focus:border-genesis-primary bg-genesis-background"
+                className={`w-full px-3 py-2 rounded border outline-none focus:border-genesis-primary ${
+                  isDark ? 'border-gray-700 bg-gray-950 text-gray-100' : 'border-genesis-border bg-genesis-background'
+                }`}
               >
                 <option value="smart">Smart Acceleration (Dynamic Connection Sizing)</option>
-                <option value="high_speed">High-Speed Mode (Maximum 16 Threads Always)</option>
+                <option value="high_speed">High-Speed Mode (Maximum Configured Threads)</option>
                 <option value="normal">Normal Mode (Balanced CPU/Bandwidth)</option>
               </select>
             </div>
 
             <div className="space-y-1">
-              <label className="font-semibold text-genesis-text-primary block">
+              <label className={`font-semibold block ${isDark ? 'text-gray-200' : 'text-genesis-text-primary'}`}>
                 Max Parallel Range Connections Per Task
               </label>
               <select
                 value={settings.max_connections_per_task || '16'}
                 onChange={(e) => handleChange('max_connections_per_task', e.target.value)}
-                className="w-full px-3 py-2 rounded border border-genesis-border outline-none focus:border-genesis-primary bg-genesis-background"
+                className={`w-full px-3 py-2 rounded border outline-none focus:border-genesis-primary ${
+                  isDark ? 'border-gray-700 bg-gray-950 text-gray-100' : 'border-genesis-border bg-genesis-background'
+                }`}
               >
                 <option value="1">1 Connection (Single-stream fallback)</option>
                 <option value="2">2 Parallel Workers</option>
@@ -122,7 +132,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
             </div>
 
             <div className="space-y-1">
-              <label className="font-semibold text-genesis-text-primary block">
+              <label className={`font-semibold block ${isDark ? 'text-gray-200' : 'text-genesis-text-primary'}`}>
                 Max Simultaneous Active Downloads
               </label>
               <input
@@ -131,32 +141,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
                 max="10"
                 value={settings.max_concurrent_downloads || '4'}
                 onChange={(e) => handleChange('max_concurrent_downloads', e.target.value)}
-                className="w-full px-3 py-2 rounded border border-genesis-border outline-none focus:border-genesis-primary bg-genesis-background font-mono"
+                className={`w-full px-3 py-2 rounded border outline-none focus:border-genesis-primary font-mono ${
+                  isDark ? 'border-gray-700 bg-gray-950 text-gray-100' : 'border-genesis-border bg-genesis-background'
+                }`}
               />
             </div>
           </div>
         </div>
 
         {/* Storage & Organization */}
-        <div className="p-5 rounded-card border border-genesis-border bg-white shadow-sm space-y-4">
-          <div className="flex items-center gap-2 border-b border-genesis-border pb-3">
+        <div className={`p-5 rounded-card border shadow-sm space-y-4 ${
+          isDark ? 'border-gray-800 bg-gray-900' : 'border-genesis-border bg-white'
+        }`}>
+          <div className={`flex items-center gap-2 border-b pb-3 ${isDark ? 'border-gray-800' : 'border-genesis-border'}`}>
             <HardDrive className="h-4 w-4 text-genesis-primary" />
-            <h2 className="font-display font-bold text-sm text-genesis-text-primary">
+            <h2 className={`font-display font-bold text-sm ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`}>
               Storage & Auto-Organization
             </h2>
           </div>
 
           <div className="space-y-3 text-xs">
             <div className="space-y-1">
-              <label className="font-semibold text-genesis-text-primary block">
+              <label className={`font-semibold block ${isDark ? 'text-gray-200' : 'text-genesis-text-primary'}`}>
                 Default Download Root Directory
               </label>
               <div className="flex gap-2">
                 <input
                   type="text"
                   readOnly
-                  value={settings.default_download_folder || 'C:\\Users\\Aryan\\Downloads'}
-                  className="flex-1 px-3 py-2 rounded border border-genesis-border bg-genesis-background font-mono text-[11px]"
+                  value={settings.default_download_folder || ''}
+                  placeholder="Default OS Downloads Directory"
+                  className={`flex-1 px-3 py-2 rounded border font-mono text-[11px] ${
+                    isDark ? 'border-gray-700 bg-gray-950 text-gray-200' : 'border-genesis-border bg-genesis-background'
+                  }`}
                 />
                 <button
                   type="button"
@@ -166,7 +183,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
                       handleChange('default_download_folder', chosen);
                     }
                   }}
-                  className="px-3 py-2 rounded border border-genesis-border hover:bg-genesis-muted flex items-center gap-1 text-genesis-primary font-medium"
+                  className={`px-3 py-2 rounded border flex items-center gap-1 text-genesis-primary font-medium ${
+                    isDark ? 'border-gray-700 hover:bg-gray-800' : 'border-genesis-border hover:bg-genesis-muted'
+                  }`}
                   title="Browse to choose custom download directory"
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
@@ -175,7 +194,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
                 <button
                   type="button"
                   onClick={() => onOpenFolder(settings.default_download_folder || '')}
-                  className="px-3 py-2 rounded border border-genesis-border hover:bg-genesis-muted flex items-center gap-1"
+                  className={`px-3 py-2 rounded border flex items-center gap-1 ${
+                    isDark ? 'border-gray-700 hover:bg-gray-800 text-gray-200' : 'border-genesis-border hover:bg-genesis-muted'
+                  }`}
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
                   <span>Open</span>
@@ -191,7 +212,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
                   onChange={(e) => handleChange('ask_download_location', e.target.checked ? 'true' : 'false')}
                   className="h-4 w-4 rounded text-genesis-primary focus:ring-genesis-primary"
                 />
-                <span className="font-medium text-genesis-text-primary">
+                <span className={`font-medium ${isDark ? 'text-gray-200' : 'text-genesis-text-primary'}`}>
                   Always prompt for download location before starting (IDM style)
                 </span>
               </label>
@@ -203,7 +224,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
                   onChange={(e) => handleChange('auto_organize', e.target.checked ? 'true' : 'false')}
                   className="h-4 w-4 rounded text-genesis-primary focus:ring-genesis-primary"
                 />
-                <span className="font-medium text-genesis-text-primary">
+                <span className={`font-medium ${isDark ? 'text-gray-200' : 'text-genesis-text-primary'}`}>
                   Auto-sort completed files into category folders (Videos, Music, etc.)
                 </span>
               </label>
@@ -215,7 +236,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
                   onChange={(e) => handleChange('duplicate_detection', e.target.checked ? 'true' : 'false')}
                   className="h-4 w-4 rounded text-genesis-primary focus:ring-genesis-primary"
                 />
-                <span className="font-medium text-genesis-text-primary">
+                <span className={`font-medium ${isDark ? 'text-gray-200' : 'text-genesis-text-primary'}`}>
                   Detect duplicates and resume existing downloads instead of redownloading
                 </span>
               </label>
@@ -224,10 +245,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
         </div>
 
         {/* Browser & Interception */}
-        <div className="p-5 rounded-card border border-genesis-border bg-white shadow-sm space-y-4">
-          <div className="flex items-center gap-2 border-b border-genesis-border pb-3">
+        <div className={`p-5 rounded-card border shadow-sm space-y-4 ${
+          isDark ? 'border-gray-800 bg-gray-900' : 'border-genesis-border bg-white'
+        }`}>
+          <div className={`flex items-center gap-2 border-b pb-3 ${isDark ? 'border-gray-800' : 'border-genesis-border'}`}>
             <Globe className="h-4 w-4 text-genesis-primary" />
-            <h2 className="font-display font-bold text-sm text-genesis-text-primary">
+            <h2 className={`font-display font-bold text-sm ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`}>
               Browser Extension Integration
             </h2>
           </div>
@@ -240,7 +263,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
                 onChange={(e) => handleChange('auto_intercept_browser', e.target.checked ? 'true' : 'false')}
                 className="h-4 w-4 rounded text-genesis-primary focus:ring-genesis-primary"
               />
-              <span className="font-medium text-genesis-text-primary">
+              <span className={`font-medium ${isDark ? 'text-gray-200' : 'text-genesis-text-primary'}`}>
                 Automatically intercept browser file downloads (.zip, .exe, .iso, etc.)
               </span>
             </label>
@@ -252,12 +275,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
                 onChange={(e) => handleChange('clipboard_monitor', e.target.checked ? 'true' : 'false')}
                 className="h-4 w-4 rounded text-genesis-primary focus:ring-genesis-primary"
               />
-              <span className="font-medium text-genesis-text-primary">
+              <span className={`font-medium ${isDark ? 'text-gray-200' : 'text-genesis-text-primary'}`}>
                 Clipboard Monitor: Prompt to download when a valid download link is copied
               </span>
             </label>
 
-            <div className="p-3 bg-genesis-background rounded border border-genesis-border text-[11px] font-mono text-genesis-text-secondary">
+            <div className={`p-3 rounded border text-[11px] font-mono ${
+              isDark ? 'bg-gray-950 border-gray-800 text-gray-400' : 'bg-genesis-background border-genesis-border text-genesis-text-secondary'
+            }`}>
               Bridge Loopback Port: <span className="font-bold text-genesis-primary">127.0.0.1:48123</span>
             </div>
 
@@ -276,34 +301,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
         </div>
 
         {/* Security & System */}
-        <div className="p-5 rounded-card border border-genesis-border bg-white shadow-sm space-y-4">
-          <div className="flex items-center gap-2 border-b border-genesis-border pb-3">
+        <div className={`p-5 rounded-card border shadow-sm space-y-4 ${
+          isDark ? 'border-gray-800 bg-gray-900' : 'border-genesis-border bg-white'
+        }`}>
+          <div className={`flex items-center gap-2 border-b pb-3 ${isDark ? 'border-gray-800' : 'border-genesis-border'}`}>
             <ShieldCheck className="h-4 w-4 text-emerald-600" />
-            <h2 className="font-display font-bold text-sm text-genesis-text-primary">
+            <h2 className={`font-display font-bold text-sm ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`}>
               Security & Software Updates
             </h2>
           </div>
 
           <div className="space-y-3 text-xs">
-            <div className="p-3 bg-emerald-50 rounded border border-emerald-200 text-emerald-800 text-[11px] space-y-1">
+            <div className={`p-3 rounded border text-[11px] space-y-1 ${
+              isDark ? 'bg-emerald-950/30 border-emerald-900 text-emerald-200' : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            }`}>
               <span className="font-bold block">Zero-Execution Guarantee:</span>
               Downloaded executable files will never execute automatically without explicit user intervention.
             </div>
 
-            <div className="p-3 rounded border border-genesis-border bg-genesis-background space-y-2">
+            <div className={`p-3 rounded border space-y-2 ${
+              isDark ? 'border-gray-800 bg-gray-950' : 'border-genesis-border bg-genesis-background'
+            }`}>
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-genesis-text-primary">Desktop App Version: v1.0.0</span>
+                <span className={`font-semibold ${isDark ? 'text-gray-200' : 'text-genesis-text-primary'}`}>
+                  Desktop App Version: v1.1.0 (Windows)
+                </span>
                 <button
                   type="button"
                   onClick={handleCheckUpdate}
                   disabled={isCheckingUpdate}
-                  className="px-2.5 py-1 text-[11px] font-medium rounded border border-genesis-border bg-white hover:bg-gray-50 transition-colors"
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded border transition-colors ${
+                    isDark ? 'border-gray-700 bg-gray-800 hover:bg-gray-700 text-gray-200' : 'border-genesis-border bg-white hover:bg-gray-50'
+                  }`}
                 >
                   {isCheckingUpdate ? 'Checking...' : 'Check for Updates'}
                 </button>
               </div>
               {updateStatus && (
-                <div className="text-[11px] text-emerald-600 font-medium">
+                <div className="text-[11px] text-emerald-500 font-medium">
                   {updateStatus}
                 </div>
               )}
@@ -316,7 +351,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
                 onChange={(e) => handleChange('notify_on_complete', e.target.checked ? 'true' : 'false')}
                 className="h-4 w-4 rounded text-genesis-primary focus:ring-genesis-primary"
               />
-              <span className="font-medium text-genesis-text-primary">
+              <span className={`font-medium ${isDark ? 'text-gray-200' : 'text-genesis-text-primary'}`}>
                 Show system notification when a download completes
               </span>
             </label>
@@ -328,7 +363,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ isDark, onOpenFolder
                 onChange={(e) => handleChange('minimize_to_tray', e.target.checked ? 'true' : 'false')}
                 className="h-4 w-4 rounded text-genesis-primary focus:ring-genesis-primary"
               />
-              <span className="font-medium text-genesis-text-primary">
+              <span className={`font-medium ${isDark ? 'text-gray-200' : 'text-genesis-text-primary'}`}>
                 Keep background engine running when window is minimized
               </span>
             </label>

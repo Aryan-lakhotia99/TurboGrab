@@ -5,14 +5,21 @@
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' file: data: blob: https://fonts.googleapis.com https://fonts.gstatic.com https://api.fontshare.com ws://127.0.0.1:* http://127.0.0.1:* http://localhost:*;" />
-    <title>TurboGrab • Smart Download Manager</title>
+    <title>TurboEXE 1.1 • Windows Smart Download Manager</title>
+    <script>
+      try {
+        if (localStorage.getItem('turbograb_theme') === 'dark') {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (_) {}
+    </script>
     <!-- Genesis Fonts: General Sans, DM Sans, JetBrains Mono -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://api.fontshare.com/v2/css?f[]=general-sans@500,600,700&display=swap" rel="stylesheet">
   </head>
-  <body class="bg-genesis-background text-genesis-text-primary antialiased selection:bg-genesis-primary selection:text-white overflow-hidden">
+  <body class="bg-genesis-background dark:bg-gray-950 text-genesis-text-primary dark:text-gray-100 antialiased selection:bg-genesis-primary selection:text-white overflow-hidden">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

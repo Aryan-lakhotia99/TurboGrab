@@ -2,9 +2,9 @@
 
 <img src="public/logo.svg" alt="TurboGrab Logo" width="110" height="110" />
 
-# TurboGrab
+# TurboEXE 1.1 (TurboGrab)
 
-**Open-source, privacy-first download accelerator & manager for Windows, macOS & Linux**
+**Open-source, privacy-first download accelerator & manager for Windows**
 
 Pure Node.js engine • Electron • React 18 + TypeScript • WebExtension (MV3)
 
@@ -50,47 +50,39 @@ Everything runs on your machine. No accounts, no analytics, no cloud.
 
 | Platform | Status | Package |
 |---|---|---|
-| **Windows 10/11** (x64) | ✅ Released | NSIS installer (`.exe`) |
-| **macOS** (Apple Silicon & Intel) | 🚧 Packaging verified in CI, artifacts on the roadmap | `electron-builder --mac` |
-| **Linux** (x64) | 🚧 Packaging verified in CI, artifacts on the roadmap | AppImage / `.deb` / `.rpm` |
+| **Windows 10/11** (x64) | ✅ Released (`v1.1.0`) | NSIS installer ([`TurboEXE Setup 1.1.0.exe`](./Downloads/TurboEXE%20Setup%201.1.0.exe)) |
 
-> **Honesty note:** the v1.0.0 release currently ships a Windows installer only.
-> macOS `.dmg` and Linux AppImage builds are produced by the same
-> `electron-builder` configuration and will be published to GitHub Releases
-> (see the [Roadmap](#-roadmap)). We do not claim artifacts that don't exist.
+> **Scope note:** TurboEXE 1.1 ships exclusively for **Windows 10/11 (x64)**.
+> macOS, Linux, and Android APK applications are not built or distributed.
 
 ---
 
 ## ⬇️ Downloads
 
-### Recommended: GitHub Releases
+### Recommended: GitHub Releases or [`Downloads/`](./Downloads)
 
-Download the latest stable binaries from the
+Download the latest Windows build from [`Downloads/`](./Downloads) or the
 **[Releases page](https://github.com/Aryan-lakhotia99/TurboGrab/releases)**.
-Release artifacts are checksummed automatically.
 
 ### Current packages
 
 | Package | Size | SHA-256 |
 |---|---|---|
-| `TurboGrab Setup 1.0.0.exe` (Windows) | 125.88 MB | `47B582CF74CF207EBA23CBF986179DB1DA04E881B80B34C216CA510864E9A29C` |
-| `TurboGrab-Browser-Extension-v1.0.0.zip` | 21 KB | `D1DF9BFB28FAE3454DC36AE2B6AA7C75FC6006B919822FABAFBA136D64865D68` |
+| `TurboEXE Setup 1.1.0.exe` (Windows x64) | 120.62 MB | `679D7D371E6667B35FCB4E3C7214BA37FE96F36ECD62A601EC25DFFBFB673CC7` |
+| `TurboEXE-Browser-Extension-v1.1.0.zip` | 28.22 KB | `E036A4B3CF21246281D50E77DA367DCD3A65B05B68C0AC783735341CBBE642C5` |
 
-These files are also mirrored in the [`Downloads/`](./Downloads) directory via
-Git LFS (see its [README](./Downloads/README.md)). GitHub Releases is the
-preferred channel — cloning the repository will not download LFS binaries
-unless you run `git lfs pull`.
+These files are tracked in [`Downloads/`](./Downloads) via Git LFS (see its
+[README](./Downloads/README.md)). Cloning the repository requires `git lfs pull`
+to download LFS binaries locally.
 
 ### Verifying integrity (PowerShell)
 
 ```powershell
-Get-FileHash -Algorithm SHA256 "TurboGrab Setup 1.0.0.exe"
+Get-FileHash -Algorithm SHA256 "TurboEXE Setup 1.1.0.exe"
 ```
 
-> ⚠️ Binaries are currently **unsigned**. Windows SmartScreen may show an
-> "unknown publisher" warning, and macOS Gatekeeper will require manual
-> approval. Code signing is on the roadmap — see
-> [`project_update.md`](./project_update.md).
+> ⚠️ The Windows installer is currently **unsigned**. Windows SmartScreen may
+> show an "unknown publisher" prompt until code signing is added.
 
 ---
 
@@ -133,27 +125,27 @@ Get-FileHash -Algorithm SHA256 "TurboGrab Setup 1.0.0.exe"
 | **FFmpeg** | any recent build | *Optional* — only needed for YouTube / HLS / DASH downloads. Must be on `PATH` (on Windows, the winget `Gyan.FFmpeg` install location is also detected) |
 | **Git LFS** | any | Only if you want the release binaries via `git lfs pull` |
 
-### Quick start (two terminals)
+### Quick start (one command)
 
 ```bash
 # 1. Install dependencies
 npm install
 
-# 2. Terminal A — start the Vite dev server (UI hot reload)
-npm run dev
-
-# 3. Terminal B — launch the Electron shell
-npm start
+# 2. Start Vite dev server + wait until ready + launch Electron
+npm run dev:app
 ```
 
-> The Electron window loads the Vite dev server (`localhost:1420`) when it is
-> running, and falls back to a production build in `dist/` otherwise.
+Or run in two terminals (`npm run dev` in Terminal A, `npm start` in Terminal B).
+
+> When `http://localhost:1420/` is running (or `TURBOGRAB_MODE=development` is set),
+> Electron loads the live Vite dev server even if `dist/` exists. When no dev
+> server is running (or `TURBOGRAB_MODE=production` / packaged build), it loads `dist/index.html`.
 
 ### Production run (no dev server)
 
 ```bash
-npm run build   # TypeScript check + Vite production build
-npm start       # Electron loads dist/index.html
+npm run build        # TypeScript check + Vite production build
+npm run start:prod   # Electron loads dist/index.html
 ```
 
 ### Run the test suite
@@ -162,28 +154,36 @@ npm start       # Electron loads dist/index.html
 npm test
 ```
 
-Runs the engine, cross-platform, file-type, and location-prompt suites on your
-machine. The same suite runs on Ubuntu, Windows, and macOS in CI.
+Runs the engine, Windows browser, file-type, and location-prompt suites on
+Windows (mirrored in `windows-latest` CI).
 
-### Package installers
+### Package Windows installer
 
 ```bash
-npm run package:win     # Windows NSIS installer  → release/
-npm run package:mac     # macOS .dmg (x64 + arm64)
-npm run package:linux   # Linux AppImage + .deb + .rpm
+npm run package:win     # Windows NSIS installer -> release/TurboEXE Setup 1.1.0.exe
 ```
 
 ---
 
 ## 🧩 Browser Extension Setup
 
-1. Launch TurboGrab (`npm start` or an installed build).
-2. Open **Integration Hub** in the app sidebar, or manually:
-3. In Chrome/Edge/Brave/Opera: go to `chrome://extensions`, enable
-   **Developer mode**, click **Load unpacked**, select the `extension/` folder.
-4. In Firefox: go to `about:debugging#/runtime/this-firefox` → **Load Temporary
-   Add-on** → pick `extension/firefox-manifest.json`'s folder.
-5. Confirm the TurboGrab chip turns green (bridge connected on `127.0.0.1:48123`).
+1. Launch TurboGrab (`npm start` or an installed build) so the loopback bridge
+   is listening on `127.0.0.1:48123`.
+2. Open **Browser Integration Hub** in the app sidebar to inspect connection
+   status or register the Native Messaging host, or load the extension manually:
+3. **Chromium (Chrome, Edge, Brave, Opera):**
+   1. Open `chrome://extensions/` (or `edge://extensions/` / `brave://extensions/`).
+   2. Enable **Developer mode** (toggle in the top-right corner).
+   3. Click **Load unpacked** and select the repository's `extension/` folder.
+   4. Click the **TurboGrab** toolbar icon and confirm the status pill reads
+      **Desktop Connected** (`Port: 48123`).
+   5. *(Optional)* To enable the Native Messaging fallback, copy the Extension ID
+      from `chrome://extensions/` and register it in **Browser Integration Hub**.
+4. **Firefox:**
+   1. Copy `extension/` to a temporary directory and rename
+      `firefox-manifest.json` to `manifest.json` (Firefox requires `manifest.json`).
+   2. Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…**
+      → select that `manifest.json`.
 
 ---
 
@@ -201,11 +201,10 @@ TurboGrab/
 │   ├── services/api.ts       # IPC client bridge (Electron + browser fallback)
 │   └── types.ts              # Domain models
 ├── extension/                # Browser extension (Chromium MV3 + Firefox)
-├── src-tauri/                # Experimental Rust/Tauri engine (not shipped)
-├── scripts/                  # Per-platform packaging scripts
-├── tests/                    # Engine, cross-platform & integration suites
+├── scripts/                  # Windows build & extension packaging scripts
+├── tests/                    # Engine, Windows browser & UI integration suites
 ├── Documentation/            # Architecture, API, security & install guides
-├── Downloads/                # Git LFS release binaries mirror
+├── Downloads/                # Git LFS Windows installer & extension zip mirror
 ├── assets/                   # Screenshots
 └── public/                   # Static assets
 ```
@@ -232,15 +231,13 @@ safeguards: [Documentation/SECURITY.md](Documentation/SECURITY.md).
 
 ## 🗺️ Roadmap
 
-See [`project_update.md`](./project_update.md) for the full engineering plan:
+Planned milestones:
 
-- [ ] Publish macOS `.dmg` and Linux AppImage to GitHub Releases
-- [ ] Code signing & macOS notarization
+- [ ] Windows Authenticode code signing
 - [ ] In-app auto-update via `electron-updater`
-- [ ] Bundle FFmpeg per-platform (no PATH dependency)
+- [ ] Bundle FFmpeg for Windows (no PATH dependency)
 - [ ] Publish the extension to the Chrome Web Store & AMO, pin extension IDs
 - [ ] Electron fuses & asar integrity validation
-- [ ] Retire the experimental `src-tauri` engine
 
 ---
 

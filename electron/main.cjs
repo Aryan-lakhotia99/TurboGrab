@@ -1,6 +1,6 @@
-const { app, BrowserWindow, ipcMain, shell, clipboard, Notification, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, clipboard, Notification, dialog, Tray, Menu, nativeImage } = require('electron');
 
-// Prevent multiple instances from conflicting - exit immediately if second instance
+// Prevent duplicate instances sharing the same userData lock
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.exit(0);
@@ -10,32 +10,245 @@ if (!gotTheLock) {
 // Disable GPU disk cache lock conflicts
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
 
+const http = require('http');
 const path = require('path');
 const fs = require('fs');
 const downloadManager = require('./engine/downloadManager.cjs');
-const { initWsServer, closeWsServer, setInterceptHandler } = require('./engine/wsServer.cjs');
+const {
+  PORT: BRIDGE_PORT,
+  initWsServer,
+  closeWsServer,
+  setInterceptHandler,
+  broadcastWsEvent,
+  getHealthPayload
+} = require('./engine/wsServer.cjs');
 const db = require('./engine/db.cjs');
 const browserDetector = require('./engine/browserDetector.cjs');
 
 let mainWindow = null;
+let tray = null;
+let isQuitting = false;
+let isPromptListenerReady = false;
+let latestBridgeStatus = { bound: false, port: BRIDGE_PORT, pid: process.pid };
+const pendingPromptQueue = [];
+const MAX_PENDING_PROMPTS = 50;
+const VITE_DEV_URL = process.env.VITE_DEV_SERVER_URL || 'http://localhost:1420/';
 
-// Catch unhandled exceptions gracefully
-process.on('uncaughtException', (err) => {
-  if (err.code === 'EADDRINUSE') {
-    console.warn('[TurboGrab Notice] Port 48123 is already bound by an active instance.');
-  } else {
-    console.error('[TurboGrab Exception]:', err.message);
+function getUnpackedRoot() {
+  if (app.isPackaged) {
+    const unpacked = path.join(process.resourcesPath, 'app.asar.unpacked');
+    if (fs.existsSync(unpacked)) {
+      return unpacked;
+    }
   }
+  return path.join(__dirname, '..');
+}
+
+function getExtensionDir() {
+  return path.join(getUnpackedRoot(), 'extension');
+}
+
+function probeHttpReady(targetUrl, timeoutMs = 450) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (ok) => {
+      if (!settled) {
+        settled = true;
+        resolve(ok);
+      }
+    };
+    try {
+      const req = http.get(targetUrl, { timeout: timeoutMs }, (res) => {
+        res.resume();
+        done(res.statusCode >= 200 && res.statusCode < 500);
+      });
+      req.on('error', () => done(false));
+      req.on('timeout', () => {
+        req.destroy();
+        done(false);
+      });
+    } catch (_) {
+      done(false);
+    }
+  });
+}
+
+async function waitForHttpReady(targetUrl, maxWaitMs = 15000) {
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() < deadline) {
+    if (await probeHttpReady(targetUrl, 500)) {
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return false;
+}
+
+async function resolveRendererTarget() {
+  const distIndex = path.join(__dirname, '..', 'dist', 'index.html');
+  const distExists = fs.existsSync(distIndex);
+
+  if (app.isPackaged) {
+    return distExists
+      ? { mode: 'production', type: 'file', target: distIndex }
+      : { mode: 'production', type: 'error', reason: `Packaged build missing renderer bundle at ${distIndex}` };
+  }
+
+  const forcedMode = (process.env.TURBOGRAB_MODE || process.env.NODE_ENV || '').toLowerCase();
+  const forceDev = forcedMode === 'development' || process.argv.includes('--dev');
+  const forceProd = forcedMode === 'production' || process.argv.includes('--prod');
+
+  if (forceProd) {
+    return distExists
+      ? { mode: 'production', type: 'file', target: distIndex }
+      : {
+          mode: 'production',
+          type: 'error',
+          reason: `Production mode requested, but dist/index.html was not found. Run "npm run build" first.`
+        };
+  }
+
+  if (forceDev) {
+    const devReady = await waitForHttpReady(VITE_DEV_URL, 15000);
+    if (devReady) {
+      return { mode: 'development', type: 'url', target: VITE_DEV_URL };
+    }
+    return {
+      mode: 'development',
+      type: 'error',
+      reason: `Development mode could not connect to Vite dev server at ${VITE_DEV_URL}. Start it with "npm run dev".`
+    };
+  }
+
+  // Automatic unpackaged mode: prefer live Vite dev server if running so stale dist/ never shadows active development
+  if (await probeHttpReady(VITE_DEV_URL, 450)) {
+    return { mode: 'development', type: 'url', target: VITE_DEV_URL };
+  }
+  if (distExists) {
+    return { mode: 'production', type: 'file', target: distIndex };
+  }
+
+  return {
+    mode: 'development',
+    type: 'error',
+    reason: `Neither Vite dev server (${VITE_DEV_URL}) nor production build (${distIndex}) is available. Run "npm run dev" or "npm run build" before starting Electron.`
+  };
+}
+
+function showFatalStartupError(title, detail) {
+  console.error(`[TurboGrab Startup Error] ${title}: ${detail}`);
+  if (process.env.TURBOGRAB_HEADLESS_TEST !== '1') {
+    try {
+      dialog.showErrorBox(title, detail);
+    } catch (_) {}
+  }
+}
+
+function createTrayIfNeeded() {
+  if (tray) return tray;
+  try {
+    const iconCandidates = [
+      path.join(getExtensionDir(), 'icons', 'icon32.png'),
+      path.join(getExtensionDir(), 'icons', 'icon48.png'),
+      path.join(getExtensionDir(), 'icons', 'icon128.png')
+    ];
+    const iconPath = iconCandidates.find((p) => fs.existsSync(p));
+    if (!iconPath) return null;
+
+    const image = nativeImage.createFromPath(iconPath);
+    if (image.isEmpty()) return null;
+
+    tray = new Tray(image);
+    tray.setToolTip('TurboGrab • Smart Download Manager');
+    const contextMenu = Menu.buildFromTemplate([
+      {
+        label: 'Show TurboGrab',
+        click: () => {
+          if (!mainWindow) {
+            createWindow().catch(() => {});
+          } else {
+            if (mainWindow.isMinimized()) mainWindow.restore();
+            mainWindow.show();
+            mainWindow.focus();
+          }
+        }
+      },
+      { type: 'separator' },
+      {
+        label: 'Pause All Downloads',
+        click: () => downloadManager.bulkPause()
+      },
+      {
+        label: 'Resume All Downloads',
+        click: () => downloadManager.bulkResume()
+      },
+      { type: 'separator' },
+      {
+        label: 'Quit TurboGrab',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        }
+      }
+    ]);
+    tray.setContextMenu(contextMenu);
+    tray.on('double-click', () => {
+      if (!mainWindow) {
+        createWindow().catch(() => {});
+      } else {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    });
+    return tray;
+  } catch (err) {
+    console.warn('[TurboGrab Tray Notice]:', err.message);
+    return null;
+  }
+}
+
+function enqueuePendingPrompt(payload) {
+  if (!payload || !payload.url) return;
+  if (pendingPromptQueue.length >= MAX_PENDING_PROMPTS) {
+    pendingPromptQueue.shift();
+  }
+  pendingPromptQueue.push(payload);
+}
+
+// Log unexpected uncaught exceptions clearly without hiding real bugs
+process.on('uncaughtException', (err) => {
+  console.error('[TurboGrab Uncaught Exception]:', err && err.stack ? err.stack : err);
 });
 
-function createWindow() {
+async function createWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    return;
+  }
+
+  const resolvedTarget = await resolveRendererTarget();
+  if (resolvedTarget.type === 'error') {
+    showFatalStartupError('TurboGrab Renderer Unavailable', resolvedTarget.reason);
+    isQuitting = true;
+    app.exit(1);
+    return;
+  }
+
+  isPromptListenerReady = false;
+  const themeSetting = (() => {
+    try { return db.getSetting('theme'); } catch (_) { return 'light'; }
+  })();
+
   mainWindow = new BrowserWindow({
     width: 1240,
     height: 840,
     minWidth: 960,
     minHeight: 640,
     title: 'TurboGrab • Smart Download Manager',
-    backgroundColor: '#FAFAFA',
+    backgroundColor: themeSetting === 'dark' ? '#030712' : '#FAFAFA',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
@@ -49,44 +262,157 @@ function createWindow() {
 
   mainWindow.setMenuBarVisibility(false);
 
-  // Capture renderer console logs for easy debugging
-  mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
-    console.log(`[Renderer]: ${message}`);
+  // Capture renderer console logs using modern Electron Event<WebContentsConsoleMessageEventParams> signature
+  mainWindow.webContents.on('console-message', (details) => {
+    const msg = details && typeof details === 'object' ? details.message : String(details || '');
+    console.log(`[Renderer]: ${msg}`);
   });
 
-  const distIndex = path.join(__dirname, '..', 'dist', 'index.html');
-  if (fs.existsSync(distIndex)) {
-    mainWindow.loadFile(distIndex);
-  } else {
-    mainWindow.loadURL('http://localhost:1420/');
-  }
+  // Restrict in-app navigation and route external window requests cleanly
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url && (url.startsWith('http://') || url.startsWith('https://'))) {
+      shell.openExternal(url).catch(() => {});
+    }
+    return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    const allowedLocal =
+      targetUrl.startsWith('file://') ||
+      targetUrl.startsWith('http://localhost:1420') ||
+      targetUrl.startsWith('http://127.0.0.1:1420');
+    if (!allowedLocal) {
+      event.preventDefault();
+      if (targetUrl.startsWith('http://') || targetUrl.startsWith('https://')) {
+        shell.openExternal(targetUrl).catch(() => {});
+      }
+    }
+  });
+
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return; // Ignore aborted/subframe loads
+    showFatalStartupError(
+      'TurboGrab Failed to Load UI',
+      `Mode: ${resolvedTarget.mode}\nTarget: ${validatedURL || resolvedTarget.target}\nError (${errorCode}): ${errorDescription}`
+    );
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      isQuitting = true;
+      mainWindow.destroy();
+    }
+    app.exit(1);
+  });
+
+  mainWindow.webContents.on('did-start-loading', () => {
+    isPromptListenerReady = false;
+  });
+
+  mainWindow.on('minimize', (event) => {
+    try {
+      if (db.getSetting('minimize_to_tray') === 'true') {
+        const t = createTrayIfNeeded();
+        if (t) {
+          event.preventDefault();
+          mainWindow.hide();
+        }
+      }
+    } catch (_) {}
+  });
+
+  mainWindow.on('close', (event) => {
+    if (!isQuitting) {
+      try {
+        if (db.getSetting('minimize_to_tray') === 'true') {
+          const t = createTrayIfNeeded();
+          if (t) {
+            event.preventDefault();
+            mainWindow.hide();
+          }
+        }
+      } catch (_) {}
+    }
+  });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    isPromptListenerReady = false;
   });
+
+  console.log(`[TurboGrab] Launching UI (${resolvedTarget.mode}): ${resolvedTarget.target}`);
+  if (resolvedTarget.type === 'file') {
+    await mainWindow.loadFile(resolvedTarget.target);
+  } else {
+    await mainWindow.loadURL(resolvedTarget.target);
+  }
 }
 
 app.on('second-instance', () => {
   if (mainWindow) {
     if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
     mainWindow.focus();
   }
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // 1. Initialize WebSocket Bridge on 127.0.0.1:48123 for browser extension
-  initWsServer();
+  latestBridgeStatus = await initWsServer();
+  if (!latestBridgeStatus.bound) {
+    if (latestBridgeStatus.ownerType === 'turbograb') {
+      const msg = `Another TurboGrab instance (PID ${latestBridgeStatus.ownerPid || 'unknown'}) already owns bridge 127.0.0.1:${BRIDGE_PORT}. Exiting duplicate window cleanly.`;
+      console.warn(`[TurboGrab Notice] ${msg}`);
+      if (process.env.TURBOGRAB_HEADLESS_TEST !== '1') {
+        try {
+          dialog.showMessageBoxSync({
+            type: 'info',
+            title: 'TurboGrab Already Running',
+            message: 'TurboGrab is already running in the background or another window.',
+            detail: msg
+          });
+        } catch (_) {}
+      }
+      isQuitting = true;
+      app.exit(0);
+      return;
+    }
+
+    showFatalStartupError(
+      'TurboGrab Bridge Port Conflict',
+      `Port 127.0.0.1:${BRIDGE_PORT} is already in use by another application (${latestBridgeStatus.error || latestBridgeStatus.reason}). Close the conflicting service before launching TurboGrab.`
+    );
+    isQuitting = true;
+    app.exit(1);
+    return;
+  }
+
+  // Create tray icon if minimize_to_tray is enabled
+  try {
+    if (db.getSetting('minimize_to_tray') === 'true') {
+      createTrayIfNeeded();
+    }
+  } catch (_) {}
 
   // Route intercepted downloads from browser extension to UI modal if ask_download_location is enabled
   setInterceptHandler((payload) => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-      mainWindow.webContents.send('prompt-download-location', payload);
+    if (!payload || !payload.url) return false;
+
+    if (!mainWindow) {
+      enqueuePendingPrompt(payload);
+      if (app.isReady()) {
+        createWindow().catch(() => {});
+      }
       return true;
     }
-    return false;
+
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+
+    if (isPromptListenerReady && !mainWindow.webContents.isLoading()) {
+      mainWindow.webContents.send('prompt-download-location', payload);
+    } else {
+      enqueuePendingPrompt(payload);
+    }
+    return true;
   });
 
   // Desktop Native Notifications
@@ -130,17 +456,19 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle('pause-download', (_, id) => {
-    downloadManager.pauseDownload(id);
-    return true;
+    return downloadManager.pauseDownload(id);
   });
 
   ipcMain.handle('resume-download', (_, id) => {
-    downloadManager.resumeDownload(id);
-    return true;
+    return downloadManager.resumeDownload(id);
   });
 
-  ipcMain.handle('cancel-download', (_, id, deleteFile) => {
-    downloadManager.cancelDownload(id, !!deleteFile);
+  ipcMain.handle('retry-download', (_, id) => {
+    return downloadManager.resumeDownload(id);
+  });
+
+  ipcMain.handle('cancel-download', async (_, id, deleteFile) => {
+    await downloadManager.cancelDownload(id, !!deleteFile);
     return true;
   });
 
@@ -154,33 +482,62 @@ app.whenReady().then(() => {
     return true;
   });
 
-  ipcMain.handle('bulk-delete', (_, completedOnly) => {
-    downloadManager.bulkDelete(completedOnly);
+  ipcMain.handle('bulk-delete', async (_, completedOnly) => {
+    await downloadManager.bulkDelete(completedOnly);
     return true;
   });
 
-  ipcMain.handle('open-folder', (_, filepath) => {
-    if (filepath && fs.existsSync(filepath)) {
-      shell.showItemInFolder(filepath);
-    } else {
-      shell.openPath(path.join(app.getPath('home'), 'Downloads'));
-    }
-    return true;
+  ipcMain.handle('consume-pending-prompts', () => {
+    isPromptListenerReady = true;
+    return pendingPromptQueue.splice(0, pendingPromptQueue.length);
   });
 
-  ipcMain.handle('open-file', (_, filepath) => {
+  ipcMain.handle('check-bridge-status', () => {
+    return {
+      ...getHealthPayload(),
+      bound: Boolean(latestBridgeStatus && latestBridgeStatus.bound)
+    };
+  });
+
+  ipcMain.handle('probe-media', async (_, url) => {
+    return await downloadManager.probeMediaFormats(url);
+  });
+
+  ipcMain.handle('open-folder', async (_, filepath) => {
     if (filepath && fs.existsSync(filepath)) {
-      shell.openPath(filepath);
+      if (fs.statSync(filepath).isDirectory()) {
+        const err = await shell.openPath(filepath);
+        if (err) throw new Error(err);
+      } else {
+        shell.showItemInFolder(filepath);
+      }
       return true;
     }
-    return false;
+    const parentDir = filepath ? path.dirname(filepath) : null;
+    const defaultDir = db.getSetting('default_download_folder') || app.getPath('downloads');
+    const fallbackDir = parentDir && fs.existsSync(parentDir)
+      ? parentDir
+      : defaultDir;
+    const err = await shell.openPath(fallbackDir);
+    if (err) throw new Error(err);
+    return true;
+  });
+
+  ipcMain.handle('open-file', async (_, filepath) => {
+    if (!filepath || !fs.existsSync(filepath)) {
+      return false;
+    }
+    const err = await shell.openPath(filepath);
+    if (err) throw new Error(err);
+    return true;
   });
 
   ipcMain.handle('select-directory', async (_, defaultPath) => {
     if (!mainWindow) return null;
+    const fallbackDefault = db.getSetting('default_download_folder') || app.getPath('downloads');
     const result = await dialog.showOpenDialog(mainWindow, {
       title: 'Select Destination Folder',
-      defaultPath: defaultPath || app.getPath('downloads'),
+      defaultPath: defaultPath && fs.existsSync(defaultPath) ? defaultPath : fallbackDefault,
       properties: ['openDirectory', 'createDirectory']
     });
     if (!result.canceled && result.filePaths && result.filePaths.length > 0) {
@@ -190,8 +547,10 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle('set-speed-limit', (_, limitBps) => {
-    downloadManager.speedLimitBps = limitBps;
-    db.setSetting('speed_limit_bps', limitBps);
+    const numeric = Math.max(0, Number(limitBps) || 0);
+    downloadManager.speedLimitBps = numeric;
+    db.setSetting('speed_limit_bps', numeric);
+    downloadManager.updateSetting('speed_limit_bps', numeric);
     return true;
   });
 
@@ -228,6 +587,18 @@ app.whenReady().then(() => {
   ipcMain.handle('set-setting', (_, key, value) => {
     db.setSetting(key, value);
     downloadManager.updateSetting(key, value);
+    if (key === 'auto_intercept_browser') {
+      broadcastWsEvent({
+        type: 'SETTING_UPDATED',
+        key: 'auto_intercept_browser',
+        value: String(value) !== 'false'
+      });
+    } else if (key === 'minimize_to_tray' && String(value) === 'true') {
+      createTrayIfNeeded();
+    } else if (key === 'minimize_to_tray' && String(value) === 'false' && tray) {
+      try { tray.destroy(); } catch (_) {}
+      tray = null;
+    }
     return true;
   });
 
@@ -280,16 +651,20 @@ app.whenReady().then(() => {
     return browserDetector.getSystemInfo();
   });
 
-  ipcMain.handle('register-native-host', () => {
-    return browserDetector.registerNativeHost(path.join(__dirname, '..'));
+  ipcMain.handle('register-native-host', (_, extensionId) => {
+    const storedExtId = extensionId || db.getSetting('chrome_extension_id') || '';
+    if (extensionId && browserDetector.isValidChromeExtensionId(extensionId)) {
+      db.setSetting('chrome_extension_id', extensionId.trim());
+    }
+    return browserDetector.registerNativeHost(getUnpackedRoot(), { extensionId: storedExtId });
   });
 
   ipcMain.handle('check-for-updates', async () => {
     return {
-      currentVersion: app.getVersion() || '1.0.0',
-      latestVersion: '1.0.0',
+      currentVersion: app.getVersion() || '1.1.0',
+      latestVersion: '1.1.0',
       updateAvailable: false,
-      releaseNotes: 'TurboGrab Universal Download Manager is running the latest production build.',
+      releaseNotes: 'TurboEXE 1.1 (Windows) is running the latest production build.',
       releaseDate: new Date().toISOString()
     };
   });
@@ -307,13 +682,7 @@ app.whenReady().then(() => {
     const target = browsers.find(b => b.id === browserId && b.isInstalled);
     if (!target || !target.executablePath) return false;
 
-    let extPath = path.join(__dirname, '..', 'extension');
-    if (app.isPackaged) {
-      const unpacked = path.join(process.resourcesPath, 'app.asar.unpacked', 'extension');
-      if (fs.existsSync(unpacked)) {
-        extPath = unpacked;
-      }
-    }
+    const extPath = getExtensionDir();
     const { spawn } = require('child_process');
 
     // 1. Open the extension folder in File Explorer so the user can easily select or drag it
@@ -330,11 +699,10 @@ app.whenReady().then(() => {
 
     // 3. Launch browser directly to the extension installation page
     try {
-      if (target.type === 'chromium') {
-        spawn(target.executablePath, [`--load-extension=${extPath}`, extUrl], { detached: true });
-      } else {
-        spawn(target.executablePath, [extUrl], { detached: true });
-      }
+      const child = target.type === 'chromium'
+        ? spawn(target.executablePath, [`--load-extension=${extPath}`, extUrl], { detached: true, stdio: 'ignore' })
+        : spawn(target.executablePath, [extUrl], { detached: true, stdio: 'ignore' });
+      child.unref();
       return true;
     } catch (e) {
       console.warn(`[TurboGrab] Could not launch ${target.name} directly, opening store URL:`, e.message);
@@ -344,13 +712,7 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle('open-extension-folder', async () => {
-    let extPath = path.join(__dirname, '..', 'extension');
-    if (app.isPackaged) {
-      const unpacked = path.join(process.resourcesPath, 'app.asar.unpacked', 'extension');
-      if (fs.existsSync(unpacked)) {
-        extPath = unpacked;
-      }
-    }
+    const extPath = getExtensionDir();
     try {
       await shell.openPath(extPath);
       return { success: true, path: extPath };
@@ -360,14 +722,9 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle('export-extension-to-downloads', async () => {
-    let srcExt = path.join(__dirname, '..', 'extension');
-    if (app.isPackaged) {
-      const unpacked = path.join(process.resourcesPath, 'app.asar.unpacked', 'extension');
-      if (fs.existsSync(unpacked)) {
-        srcExt = unpacked;
-      }
-    }
-    const destDir = path.join(app.getPath('downloads'), 'TurboGrab-Extension');
+    const srcExt = getExtensionDir();
+    const baseDir = db.getSetting('default_download_folder') || app.getPath('downloads');
+    const destDir = path.join(baseDir, 'TurboGrab-Extension');
     try {
       if (!fs.existsSync(destDir)) {
         fs.mkdirSync(destDir, { recursive: true });
@@ -381,31 +738,47 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle('get-extension-path', () => {
-    let extPath = path.join(__dirname, '..', 'extension');
-    if (app.isPackaged) {
-      const unpacked = path.join(process.resourcesPath, 'app.asar.unpacked', 'extension');
-      if (fs.existsSync(unpacked)) {
-        extPath = unpacked;
-      }
-    }
-    return extPath;
+    return getExtensionDir();
   });
 
   // 3. Create native desktop window
-  createWindow();
+  await createWindow();
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow().catch(() => {});
+    } else if (mainWindow) {
+      mainWindow.show();
+      mainWindow.focus();
+    }
   });
 });
 
-app.on('window-all-closed', () => {
+app.on('before-quit', () => {
+  isQuitting = true;
+  try { downloadManager.bulkPause(); } catch (_) {}
+  try { downloadManager.dispose(); } catch (_) {}
+  if (tray) {
+    try { tray.destroy(); } catch (_) {}
+    tray = null;
+  }
   closeWsServer();
+});
+
+app.on('window-all-closed', () => {
+  const stayInTray = (() => {
+    try { return db.getSetting('minimize_to_tray') === 'true' && Boolean(tray) && !isQuitting; } catch (_) { return false; }
+  })();
+  if (stayInTray) return;
+
   if (process.platform !== 'darwin') {
+    isQuitting = true;
+    closeWsServer();
     app.quit();
   }
 });
 
 app.on('will-quit', () => {
+  try { downloadManager.dispose(); } catch (_) {}
   closeWsServer();
 });

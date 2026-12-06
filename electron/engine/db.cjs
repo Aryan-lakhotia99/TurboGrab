@@ -47,6 +47,8 @@ function initSchema() {
       cookies TEXT,
       referrer TEXT,
       user_agent TEXT,
+      authorization TEXT,
+      destination_folder TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       completed_at INTEGER
@@ -70,6 +72,8 @@ function initSchema() {
     { name: 'cookies', def: 'TEXT' },
     { name: 'referrer', def: 'TEXT' },
     { name: 'user_agent', def: 'TEXT' },
+    { name: 'authorization', def: 'TEXT' },
+    { name: 'destination_folder', def: 'TEXT' },
     { name: 'updated_at', def: 'INTEGER DEFAULT 0' },
     { name: 'completed_at', def: 'INTEGER' },
   ];
@@ -271,13 +275,16 @@ const dbApi = {
         id, url, filename, destination_path, total_bytes, downloaded_bytes,
         speed_bps, eta_seconds, status, category, is_stream, connections,
         mode, etag, last_modified, checksum_sha256, verified_hash, error_message,
-        retry_count, cookies, referrer, user_agent, created_at, updated_at, completed_at
+        retry_count, cookies, referrer, user_agent, authorization, destination_folder,
+        created_at, updated_at, completed_at
       ) VALUES (
         @id, @url, @filename, @destination_path, @total_bytes, @downloaded_bytes,
         @speed_bps, @eta_seconds, @status, @category, @is_stream, @connections,
         @mode, @etag, @last_modified, @checksum_sha256, @verified_hash, @error_message,
-        @retry_count, @cookies, @referrer, @user_agent, @created_at, @updated_at, @completed_at
+        @retry_count, @cookies, @referrer, @user_agent, @authorization, @destination_folder,
+        @created_at, @updated_at, @completed_at
       ) ON CONFLICT(id) DO UPDATE SET
+        url = excluded.url,
         filename = excluded.filename,
         destination_path = excluded.destination_path,
         total_bytes = excluded.total_bytes,
@@ -286,12 +293,19 @@ const dbApi = {
         eta_seconds = excluded.eta_seconds,
         status = excluded.status,
         category = excluded.category,
+        connections = excluded.connections,
+        mode = excluded.mode,
         etag = excluded.etag,
         last_modified = excluded.last_modified,
         checksum_sha256 = excluded.checksum_sha256,
         verified_hash = excluded.verified_hash,
         error_message = excluded.error_message,
         retry_count = excluded.retry_count,
+        cookies = excluded.cookies,
+        referrer = excluded.referrer,
+        user_agent = excluded.user_agent,
+        authorization = excluded.authorization,
+        destination_folder = excluded.destination_folder,
         updated_at = excluded.updated_at,
         completed_at = excluded.completed_at
     `);
@@ -319,33 +333,41 @@ const dbApi = {
       cookies: item.cookies || null,
       referrer: item.referrer || null,
       user_agent: item.user_agent || null,
+      authorization: item.authorization || null,
+      destination_folder: item.destination_folder || null,
       created_at: item.created_at || Date.now(),
       updated_at: Date.now(),
       completed_at: item.completed_at || null
     });
 
     if (item.segments && Array.isArray(item.segments)) {
+      const clearOldSegments = database.prepare(`DELETE FROM download_segments WHERE download_id = ?`);
       const upsertSegment = database.prepare(`
         INSERT INTO download_segments (
           download_id, segment_id, start_byte, end_byte, current_offset, speed_bps, is_completed
         ) VALUES (
           ?, ?, ?, ?, ?, ?, ?
-        ) ON CONFLICT(download_id, segment_id) DO UPDATE SET
-          current_offset = excluded.current_offset,
-          speed_bps = excluded.speed_bps,
-          is_completed = excluded.is_completed
+        )
       `);
 
-      for (const seg of item.segments) {
-        upsertSegment.run(
-          item.id,
-          seg.id,
-          seg.start_byte,
-          seg.end_byte,
-          seg.current_offset,
-          seg.speed_bps || 0,
-          seg.is_completed ? 1 : 0
-        );
+      database.exec('BEGIN IMMEDIATE;');
+      try {
+        clearOldSegments.run(item.id);
+        for (const seg of item.segments) {
+          upsertSegment.run(
+            item.id,
+            seg.id,
+            seg.start_byte,
+            seg.end_byte,
+            seg.current_offset,
+            seg.speed_bps || 0,
+            seg.is_completed ? 1 : 0
+          );
+        }
+        database.exec('COMMIT;');
+      } catch (err) {
+        try { database.exec('ROLLBACK;'); } catch (_) {}
+        throw err;
       }
     }
   },
@@ -373,8 +395,17 @@ const dbApi = {
       item.category || 'Other',
       item.status || 'completed',
       item.completed_at || Date.now(),
-      item.checksum_sha256 || null
+      item.verified_hash || item.checksum_sha256 || null
     );
+  },
+
+  updateHistoryChecksum(id, checksum) {
+    const database = getDb();
+    database.prepare(`
+      UPDATE download_history
+      SET checksum_sha256 = ?
+      WHERE id = ?
+    `).run(checksum || null, id);
   },
 
   getHistory(search = '', category = '', limit = 100) {
@@ -490,6 +521,11 @@ const dbApi = {
   deleteScheduledTask(id) {
     const database = getDb();
     database.prepare(`DELETE FROM scheduled_tasks WHERE id = ?`).run(id);
+  },
+
+  updateScheduledTaskStatus(id, status) {
+    const database = getDb();
+    database.prepare(`UPDATE scheduled_tasks SET status = ? WHERE id = ?`).run(status, id);
   },
 
   // --- Analytics ---

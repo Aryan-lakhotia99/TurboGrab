@@ -1,7 +1,8 @@
 {
   "name": "turbograb",
-  "version": "1.0.0",
-  "description": "TurboGrab — open-source, privacy-first download accelerator with a 16-connection parallel HTTP Range engine, Electron desktop workstation, and Chromium/Firefox browser extension.",
+  "version": "1.1.0",
+  "description": "TurboEXE 1.1 — open-source, privacy-first Windows download accelerator with a 16-connection parallel HTTP Range engine, Electron desktop workstation, and Chromium/Firefox browser extension.",
+  "author": "TurboEXE Contributors",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -29,21 +30,21 @@
   },
   "scripts": {
     "start": "electron electron/main.cjs",
+    "start:prod": "node -e \"process.env.TURBOGRAB_MODE='production'; require('child_process').spawn(require('electron'), ['electron/main.cjs'], { stdio: 'inherit' }).on('close', c => process.exit(c || 0))\"",
+    "dev": "vite",
+    "dev:app": "node scripts/dev-launch.cjs",
     "app": "electron electron/main.cjs",
     "desktop": "electron electron/main.cjs",
-    "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "node tests/engine.test.cjs && node tests/cross_platform.test.cjs && node tests/file_types.test.cjs && node tests/location_prompt.test.cjs",
-    "package:win": "npm run build && electron-builder --win",
-    "package:mac": "npm run build && electron-builder --mac",
-    "package:linux": "npm run build && electron-builder --linux",
-    "package:all": "npm run build && electron-builder -wml"
+    "test": "node tests/engine.test.cjs && node tests/windows_browsers.test.cjs && node tests/file_types.test.cjs && node tests/location_prompt.test.cjs",
+    "package:win": "npm run build && electron-builder --win"
   },
   "build": {
     "appId": "com.turbograb.app",
-    "productName": "TurboGrab",
-    "copyright": "Copyright © 2026 TurboGrab Contributors",
+    "productName": "TurboEXE",
+    "icon": "public/logo.svg",
+    "copyright": "Copyright © 2026 TurboEXE Contributors",
     "directories": {
       "output": "release"
     },
@@ -72,28 +73,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "TurboGrab",
-      "uninstallDisplayName": "TurboGrab Smart Download Manager"
-    },
-    "mac": {
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        }
-      ],
-      "category": "public.app-category.utilities"
-    },
-    "linux": {
-      "target": [
-        "AppImage",
-        "deb",
-        "rpm"
-      ],
-      "category": "Network;Utility;"
+      "shortcutName": "TurboEXE",
+      "uninstallDisplayName": "TurboEXE 1.1 Smart Download Manager"
     }
   },
   "dependencies": {
@@ -103,17 +84,17 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "tailwind-merge": "^2.5.4",
+    "undici": "^7.30.1",
     "ws": "^8.23.0"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.6",
     "@types/chrome": "^0.3.8",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^6.3.0",
     "autoprefixer": "^10.7.0",
     "electron": "^45.5.0",
-    "electron-builder": "^26.18.0",
+    "electron-builder": "^26.18.1",
     "postcss": "^8.5.34",
     "tailwindcss": "^3.4.15",
     "typescript": "^5.6.3",

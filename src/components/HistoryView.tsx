@@ -71,7 +71,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden bg-genesis-background p-6 space-y-4">
+    <div className={`flex-1 flex flex-col h-full overflow-hidden p-6 space-y-4 ${
+      isDark ? 'bg-gray-950 text-gray-100' : 'bg-genesis-background text-genesis-text-primary'
+    }`}>
       {/* Header Bar */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
@@ -79,10 +81,10 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             <History className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="font-display font-bold text-lg text-genesis-text-primary">
+            <h1 className={`font-display font-bold text-lg ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`}>
               Download History
             </h1>
-            <p className="text-xs text-genesis-text-secondary">
+            <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
               Locally persisted records of all completed transfers.
             </p>
           </div>
@@ -91,13 +93,17 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         <div className="flex items-center gap-2">
           <button
             onClick={handleExport}
-            className="px-3 py-1.5 text-xs font-medium rounded-btn border border-genesis-border bg-white hover:bg-genesis-muted transition-all shadow-sm"
+            className={`px-3 py-1.5 text-xs font-medium rounded-btn border transition-all shadow-sm ${
+              isDark ? 'border-gray-700 bg-gray-900 hover:bg-gray-800 text-gray-200' : 'border-genesis-border bg-white hover:bg-genesis-muted'
+            }`}
           >
             Export JSON
           </button>
           <button
             onClick={handleClear}
-            className="px-3 py-1.5 text-xs font-medium text-rose-600 rounded-btn border border-rose-200 bg-rose-50 hover:bg-rose-100 transition-all shadow-sm flex items-center gap-1"
+            className={`px-3 py-1.5 text-xs font-medium text-rose-600 rounded-btn border transition-all shadow-sm flex items-center gap-1 ${
+              isDark ? 'border-rose-900 bg-rose-950/50 hover:bg-rose-950 text-rose-300' : 'border-rose-200 bg-rose-50 hover:bg-rose-100'
+            }`}
           >
             <Trash2 className="h-3.5 w-3.5" />
             <span>Clear History</span>
@@ -108,20 +114,24 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       {/* Filter and Search Bar */}
       <div className="flex items-center gap-3">
         <div className="relative flex-1">
-          <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-genesis-text-secondary" />
+          <Search className={`h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`} />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search history by filename or URL..."
-            className="w-full pl-9 pr-4 py-2 text-xs rounded-btn border border-genesis-border bg-white focus:border-genesis-primary outline-none transition-all shadow-sm"
+            className={`w-full pl-9 pr-4 py-2 text-xs rounded-btn border focus:border-genesis-primary outline-none transition-all shadow-sm ${
+              isDark ? 'border-gray-700 bg-gray-900 text-gray-100 placeholder:text-gray-500' : 'border-genesis-border bg-white'
+            }`}
           />
         </div>
 
         <select
           value={category}
           onChange={(e) => setCategory(e.target.value)}
-          className="px-3 py-2 text-xs rounded-btn border border-genesis-border bg-white focus:border-genesis-primary outline-none transition-all shadow-sm font-medium"
+          className={`px-3 py-2 text-xs rounded-btn border focus:border-genesis-primary outline-none transition-all shadow-sm font-medium ${
+            isDark ? 'border-gray-700 bg-gray-900 text-gray-100' : 'border-genesis-border bg-white'
+          }`}
         >
           <option value="all">All Categories</option>
           <option value="Videos">Videos</option>
@@ -135,10 +145,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       </div>
 
       {/* Table */}
-      <div className="flex-1 bg-white rounded-card border border-genesis-border overflow-hidden shadow-sm flex flex-col">
+      <div className={`flex-1 rounded-card border overflow-hidden shadow-sm flex flex-col ${
+        isDark ? 'bg-gray-900 border-gray-800' : 'bg-white border-genesis-border'
+      }`}>
         <div className="overflow-x-auto flex-1">
           <table className="w-full text-left text-xs">
-            <thead className="bg-genesis-background border-b border-genesis-border font-semibold text-genesis-text-secondary select-none">
+            <thead className={`border-b font-semibold select-none ${
+              isDark ? 'bg-gray-950 border-gray-800 text-gray-400' : 'bg-genesis-background border-genesis-border text-genesis-text-secondary'
+            }`}>
               <tr>
                 <th className="px-4 py-3">Filename</th>
                 <th className="px-4 py-3">Category</th>
@@ -148,32 +162,32 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-genesis-border">
+            <tbody className={`divide-y ${isDark ? 'divide-gray-800' : 'divide-genesis-border'}`}>
               {history.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="text-center py-12 text-genesis-text-secondary">
+                  <td colSpan={6} className={`text-center py-12 ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
                     {loading ? 'Loading history...' : 'No download history records found.'}
                   </td>
                 </tr>
               ) : (
                 history.map((item) => (
-                  <tr key={item.id} className="hover:bg-genesis-background/50 transition-colors">
-                    <td className="px-4 py-3 font-medium text-genesis-text-primary max-w-xs truncate" title={item.filename}>
+                  <tr key={item.id} className={`transition-colors ${isDark ? 'hover:bg-gray-800/50' : 'hover:bg-genesis-background/50'}`}>
+                    <td className={`px-4 py-3 font-medium max-w-xs truncate ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`} title={item.filename}>
                       <div className="flex items-center gap-2">
                         <FileCode className="h-4 w-4 text-genesis-primary shrink-0" />
                         <span className="truncate">{item.filename}</span>
                       </div>
                     </td>
-                    <td className="px-4 py-3 font-mono text-[11px] text-genesis-text-secondary">
+                    <td className={`px-4 py-3 font-mono text-[11px] ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
                       {item.category || 'Other'}
                     </td>
                     <td className="px-4 py-3 font-mono text-[11px]">
                       {formatBytes(item.file_size)}
                     </td>
-                    <td className="px-4 py-3 font-mono text-[11px] text-genesis-text-secondary">
+                    <td className={`px-4 py-3 font-mono text-[11px] ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
                       {new Date(item.completed_at).toLocaleString()}
                     </td>
-                    <td className="px-4 py-3 font-mono text-[10px] text-genesis-text-secondary max-w-[140px] truncate" title={item.checksum_sha256 || 'N/A'}>
+                    <td className={`px-4 py-3 font-mono text-[10px] max-w-[140px] truncate ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`} title={item.checksum_sha256 || 'N/A'}>
                       {item.checksum_sha256 || 'N/A'}
                     </td>
                     <td className="px-4 py-3 text-right">
@@ -181,14 +195,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                         <button
                           onClick={() => onOpenFolder(item.destination_path)}
                           title="Open Containing Folder"
-                          className="p-1.5 rounded hover:bg-genesis-muted text-genesis-text-secondary hover:text-genesis-text-primary"
+                          className={`p-1.5 rounded ${isDark ? 'hover:bg-gray-800 text-gray-400 hover:text-gray-200' : 'hover:bg-genesis-muted text-genesis-text-secondary hover:text-genesis-text-primary'}`}
                         >
                           <FolderOpen className="h-3.5 w-3.5" />
                         </button>
                         <button
                           onClick={() => onReDownload(item.url)}
                           title="Download Again"
-                          className="p-1.5 rounded hover:bg-genesis-muted text-genesis-primary"
+                          className={`p-1.5 rounded text-genesis-primary ${isDark ? 'hover:bg-gray-800' : 'hover:bg-genesis-muted'}`}
                         >
                           <RefreshCw className="h-3.5 w-3.5" />
                         </button>

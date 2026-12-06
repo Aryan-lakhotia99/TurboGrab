@@ -6,6 +6,7 @@ interface SpeedLimiterModalProps {
   currentLimitBps: number;
   onClose: () => void;
   onSaveLimit: (limitBps: number) => void;
+  isDark?: boolean;
 }
 
 export const SpeedLimiterModal: React.FC<SpeedLimiterModalProps> = ({
@@ -13,6 +14,7 @@ export const SpeedLimiterModal: React.FC<SpeedLimiterModalProps> = ({
   currentLimitBps,
   onClose,
   onSaveLimit,
+  isDark = false,
 }) => {
   const [selectedMb, setSelectedMb] = useState<number>(
     currentLimitBps > 0 ? Math.round(currentLimitBps / (1024 * 1024)) : 0
@@ -35,24 +37,30 @@ export const SpeedLimiterModal: React.FC<SpeedLimiterModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md bg-white rounded-card border border-genesis-border shadow-genesis-modal overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-genesis-border bg-genesis-background">
+      <div className={`w-full max-w-md rounded-card border shadow-genesis-modal overflow-hidden animate-in fade-in zoom-in-95 duration-150 ${
+        isDark ? 'bg-gray-900 border-gray-800 text-gray-100' : 'bg-white border-genesis-border text-genesis-text-primary'
+      }`}>
+        <div className={`flex items-center justify-between px-6 py-4 border-b ${
+          isDark ? 'border-gray-800 bg-gray-950' : 'border-genesis-border bg-genesis-background'
+        }`}>
           <div className="flex items-center gap-2.5">
             <div className="h-8 w-8 rounded-btn bg-genesis-primary flex items-center justify-center text-white">
               <Gauge className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="font-display font-bold text-base text-genesis-text-primary">
+              <h2 className={`font-display font-bold text-base ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`}>
                 Bandwidth Throttle Limiter
               </h2>
-              <p className="text-xs text-genesis-text-secondary">
+              <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
                 Cap network throughput across all active segment threads.
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-btn text-genesis-text-secondary hover:text-genesis-text-primary hover:bg-genesis-muted transition-all"
+            className={`p-1 rounded-btn transition-all ${
+              isDark ? 'text-gray-400 hover:text-gray-200 hover:bg-gray-800' : 'text-genesis-text-secondary hover:text-genesis-text-primary hover:bg-genesis-muted'
+            }`}
           >
             <X className="h-5 w-5" />
           </button>
@@ -68,11 +76,15 @@ export const SpeedLimiterModal: React.FC<SpeedLimiterModalProps> = ({
                   onClick={() => setSelectedMb(p.value)}
                   className={`p-3 rounded-panel border cursor-pointer transition-all flex items-center justify-between ${
                     isSelected
-                      ? 'border-genesis-primary bg-indigo-50/50 shadow-sm'
+                      ? isDark
+                        ? 'border-genesis-primary bg-indigo-950/40 shadow-sm'
+                        : 'border-genesis-primary bg-indigo-50/50 shadow-sm'
+                      : isDark
+                      ? 'border-gray-800 bg-gray-950 hover:border-gray-700'
                       : 'border-genesis-border bg-white hover:border-gray-300'
                   }`}
                 >
-                  <span className="font-medium text-xs text-genesis-text-primary">
+                  <span className={`font-medium text-xs ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`}>
                     {p.label}
                   </span>
                   {isSelected && (
@@ -86,10 +98,16 @@ export const SpeedLimiterModal: React.FC<SpeedLimiterModalProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-genesis-border bg-genesis-background">
+        <div className={`flex items-center justify-end gap-3 px-6 py-4 border-t ${
+          isDark ? 'border-gray-800 bg-gray-950' : 'border-genesis-border bg-genesis-background'
+        }`}>
           <button
             onClick={onClose}
-            className="px-4 py-2 text-xs font-medium text-genesis-text-secondary hover:text-genesis-text-primary rounded-btn border border-genesis-border bg-white hover:bg-genesis-muted transition-all"
+            className={`px-4 py-2 text-xs font-medium rounded-btn border transition-all ${
+              isDark
+                ? 'border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700'
+                : 'border-genesis-border bg-white text-genesis-text-secondary hover:text-genesis-text-primary hover:bg-genesis-muted'
+            }`}
           >
             Cancel
           </button>

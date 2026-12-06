@@ -15,14 +15,10 @@ concurrency:
 
 jobs:
   test:
-    name: Engine Tests (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    name: Windows Engine & UI Tests
+    runs-on: windows-latest
     env:
-      # Tests only exercise Node-side engine code; the Electron binary is not needed.
+      # Unit/integration suites test Node engine + React UI without launching Electron GUI
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - name: Checkout repository
@@ -37,12 +33,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run engine & cross-platform test suite
-        run: npm test
+      - name: Run Windows engine & browser integration tests
+        run: |
+          npm test
+          node tests/swarm_e2e_suite.test.cjs
+          node tests/frontend_ui.test.cjs
 
   build:
-    name: Frontend Typecheck & Build
-    runs-on: ubuntu-latest
+    name: Frontend Typecheck & Build (Windows)
+    runs-on: windows-latest
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
@@ -67,3 +66,81 @@ jobs:
           name: frontend-dist
           path: dist/
           retention-days: 7
+
+  extension:
+    name: MV3 Extension & Electron Syntax Check
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Validate MV3 manifests & native messaging configs
+        shell: pwsh
+        run: |
+          node -e "
+            const fs = require('fs');
+            const path = require('path');
+            const assert = require('assert');
+
+            for (const manifestPath of ['extension/manifest.json', 'extension/firefox-manifest.json']) {
+              const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+              assert.strictEqual(manifest.manifest_version, 3, manifestPath + ': manifest_version must be 3');
+              assert.ok(manifest.name && manifest.version, manifestPath + ': missing name or version');
+
+              if (manifest.background?.service_worker) {
+                assert.ok(fs.existsSync(path.join('extension', manifest.background.service_worker)), manifestPath + ': missing service_worker');
+              }
+              if (Array.isArray(manifest.background?.scripts)) {
+                for (const s of manifest.background.scripts) {
+                  assert.ok(fs.existsSync(path.join('extension', s)), manifestPath + ': missing background script ' + s);
+                }
+              }
+              if (manifest.action?.default_popup) {
+                assert.ok(fs.existsSync(path.join('extension', manifest.action.default_popup)), manifestPath + ': missing default_popup');
+              }
+              for (const iconPath of Object.values(manifest.icons || {})) {
+                assert.ok(fs.existsSync(path.join('extension', iconPath)), manifestPath + ': missing icon ' + iconPath);
+              }
+              for (const cs of manifest.content_scripts || []) {
+                for (const f of [...(cs.js || []), ...(cs.css || [])]) {
+                  assert.ok(fs.existsSync(path.join('extension', f)), manifestPath + ': missing content_script asset ' + f);
+                }
+              }
+            }
+
+            for (const hostCfg of ['extension/host/com.turbograb.host.json', 'extension/host/com.turbograb.host.firefox.json']) {
+              const cfg = JSON.parse(fs.readFileSync(hostCfg, 'utf8'));
+              assert.ok(cfg.name && cfg.type === 'stdio', hostCfg + ': invalid native messaging manifest');
+            }
+            console.log('MV3 manifests and native messaging configs validated.');
+          "
+
+      - name: Check JavaScript syntax across extension/ and electron/
+        shell: pwsh
+        run: |
+          node -e "
+            const fs = require('fs');
+            const path = require('path');
+            const { execFileSync } = require('child_process');
+
+            function collect(dir) {
+              const out = [];
+              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) out.push(...collect(full));
+                else if (entry.name.endsWith('.js') || entry.name.endsWith('.cjs')) out.push(full);
+              }
+              return out;
+            }
+
+            const files = [...collect('extension'), ...collect('electron')];
+            for (const file of files) {
+              execFileSync(process.execPath, ['--check', file], { stdio: 'inherit' });
+            }
+            console.log('Syntax check passed for ' + files.length + ' files.');
+          "

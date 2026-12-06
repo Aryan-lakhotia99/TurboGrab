@@ -5,12 +5,14 @@ interface BatchDownloadModalProps {
   isOpen: boolean;
   onClose: () => void;
   onStartBatch: (items: { url: string; filename?: string; category?: string }[]) => void;
+  isDark?: boolean;
 }
 
 export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
   isOpen,
   onClose,
   onStartBatch,
+  isDark = false,
 }) => {
   const [urlsText, setUrlsText] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -57,25 +59,31 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-      <div className="w-full max-w-xl bg-white rounded-card border border-genesis-border shadow-genesis-modal overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className={`w-full max-w-xl rounded-card border shadow-genesis-modal overflow-hidden animate-in fade-in zoom-in-95 duration-150 ${
+        isDark ? 'bg-gray-900 border-gray-800 text-gray-100' : 'bg-white border-genesis-border text-genesis-text-primary'
+      }`}>
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-genesis-border bg-genesis-background">
+        <div className={`flex items-center justify-between px-6 py-4 border-b ${
+          isDark ? 'border-gray-800 bg-gray-950' : 'border-genesis-border bg-genesis-background'
+        }`}>
           <div className="flex items-center gap-2.5">
             <div className="h-8 w-8 rounded-btn bg-genesis-primary flex items-center justify-center text-white">
               <Layers className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="font-display font-bold text-base text-genesis-text-primary">
+              <h2 className={`font-display font-bold text-base ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`}>
                 Batch URL Downloader
               </h2>
-              <p className="text-xs text-genesis-text-secondary">
+              <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
                 Queue multiple file transfers or import URLs from a text file.
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-btn text-genesis-text-secondary hover:text-genesis-text-primary hover:bg-genesis-muted transition-all"
+            className={`p-1 rounded-btn transition-all ${
+              isDark ? 'text-gray-400 hover:text-gray-200 hover:bg-gray-800' : 'text-genesis-text-secondary hover:text-genesis-text-primary hover:bg-genesis-muted'
+            }`}
           >
             <X className="h-5 w-5" />
           </button>
@@ -85,7 +93,7 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           <div className="space-y-1.5">
             <div className="flex justify-between items-center">
-              <label className="text-xs font-semibold uppercase tracking-wider text-genesis-text-secondary">
+              <label className={`text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
                 Download URLs (One per line)
               </label>
               <label className="cursor-pointer text-xs text-genesis-primary hover:underline flex items-center gap-1 font-medium">
@@ -105,21 +113,29 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
               value={urlsText}
               onChange={(e) => setUrlsText(e.target.value)}
               placeholder="https://example.com/file1.zip&#10;https://example.com/file2.mp4&#10;https://example.com/file3.iso"
-              className="w-full p-3 text-xs font-mono rounded-btn border border-genesis-border bg-genesis-background focus:bg-white focus:border-genesis-primary outline-none transition-all resize-none"
+              className={`w-full p-3 text-xs font-mono rounded-btn border outline-none transition-all resize-none ${
+                isDark
+                  ? 'border-gray-700 bg-gray-950 text-gray-100 focus:border-genesis-primary'
+                  : 'border-genesis-border bg-genesis-background focus:bg-white focus:border-genesis-primary'
+              }`}
             />
           </div>
 
           <div className="flex items-center justify-between pt-2">
-            <span className="text-xs font-mono text-genesis-text-secondary">
+            <span className={`text-xs font-mono ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
               Detected valid URLs: <strong className="text-genesis-primary">{parsedCount}</strong>
             </span>
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-genesis-border">
+          <div className={`flex items-center justify-end gap-3 pt-4 border-t ${isDark ? 'border-gray-800' : 'border-genesis-border'}`}>
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-medium text-genesis-text-secondary hover:text-genesis-text-primary rounded-btn border border-genesis-border bg-white hover:bg-genesis-muted transition-all"
+              className={`px-4 py-2 text-xs font-medium rounded-btn border transition-all ${
+                isDark
+                  ? 'border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700'
+                  : 'border-genesis-border bg-white text-genesis-text-secondary hover:text-genesis-text-primary hover:bg-genesis-muted'
+              }`}
             >
               Cancel
             </button>

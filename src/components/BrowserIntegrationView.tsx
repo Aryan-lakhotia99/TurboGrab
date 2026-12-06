@@ -29,16 +29,21 @@ export const BrowserIntegrationView: React.FC<BrowserIntegrationViewProps> = ({ 
   const [registerStatus, setRegisterStatus] = useState<string | null>(null);
   const [activeMessage, setActiveMessage] = useState<string | null>(null);
   const [extensionPath, setExtensionPath] = useState<string>('');
+  const [extensionIdInput, setExtensionIdInput] = useState<string>('');
 
   const fetchBrowsers = async () => {
     setIsLoading(true);
     try {
-      const [detected, extP] = await Promise.all([
+      const [detected, extP, settings] = await Promise.all([
         api.detectBrowsers(),
-        api.getExtensionPath()
+        api.getExtensionPath(),
+        api.getAllSettings()
       ]);
       setBrowsers(detected);
       setExtensionPath(extP);
+      if (settings && settings.chrome_extension_id && !extensionIdInput) {
+        setExtensionIdInput(settings.chrome_extension_id);
+      }
     } catch (err: any) {
       console.error('Error detecting browsers:', err);
     } finally {
@@ -72,14 +77,17 @@ export const BrowserIntegrationView: React.FC<BrowserIntegrationViewProps> = ({ 
   };
 
   const handleRegisterNativeHost = async () => {
-    setRegisterStatus('Registering Windows Registry Native Host keys...');
+    setRegisterStatus('Registering OS Native Host keys...');
     try {
-      const results = await api.registerNativeHost();
+      const results = await api.registerNativeHost(extensionIdInput.trim() || undefined);
       const allOk = results.every((r: any) => r.success);
+      const needsId = results.some((r: any) => r.needsExtensionId);
       if (allOk) {
         setRegisterStatus('Native Messaging Host successfully registered for all supported browsers!');
+      } else if (needsId) {
+        setRegisterStatus('Firefox registered. Enter your 32-character Chromium Extension ID below to register Chrome/Edge.');
       } else {
-        setRegisterStatus('Registration partially completed. Check admin permissions.');
+        setRegisterStatus('Registration partially completed. Check permissions.');
       }
       fetchBrowsers();
     } catch (err: any) {
@@ -177,7 +185,7 @@ export const BrowserIntegrationView: React.FC<BrowserIntegrationViewProps> = ({ 
         <div className={`grid grid-cols-1 md:grid-cols-3 gap-4 text-xs ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
           <div className="p-3 rounded-lg bg-gray-50 dark:bg-gray-800/50 border border-gray-100 dark:border-gray-700/50">
             <span className="font-bold text-indigo-600 dark:text-indigo-400 block mb-1">1. Install Desktop App</span>
-            Install TurboGrab once on Windows, macOS, or Linux. The engine runs locally with multi-range acceleration and FFmpeg support.
+            Install TurboEXE 1.1 on Windows 10/11. The engine runs locally with multi-range acceleration and FFmpeg support.
           </div>
           <div className="p-3 rounded-lg bg-gray-50 dark:bg-gray-800/50 border border-gray-100 dark:border-gray-700/50">
             <span className="font-bold text-indigo-600 dark:text-indigo-400 block mb-1">2. Register Native Host</span>
@@ -341,6 +349,27 @@ export const BrowserIntegrationView: React.FC<BrowserIntegrationViewProps> = ({ 
           isDark ? 'bg-gray-950 border border-gray-800 text-indigo-400' : 'bg-gray-50 border border-gray-200 text-indigo-600'
         }`}>
           {extensionPath || (typeof window !== 'undefined' ? `${window.location.origin}/extension` : 'Downloads\\TurboGrab-Extension')}
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2 mb-3">
+          <input
+            type="text"
+            value={extensionIdInput}
+            onChange={(e) => setExtensionIdInput(e.target.value)}
+            placeholder="Paste 32-letter Chromium Extension ID from chrome://extensions before Register Native Host"
+            className={`flex-1 px-3 py-1.5 rounded-lg border font-mono text-xs outline-none ${
+              isDark
+                ? 'bg-gray-950 border-gray-700 text-gray-100 focus:border-indigo-500'
+                : 'bg-white border-gray-200 text-gray-800 focus:border-indigo-500'
+            }`}
+          />
+          <button
+            type="button"
+            onClick={handleRegisterNativeHost}
+            className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-all"
+          >
+            Save ID & Register
+          </button>
         </div>
 
         <ol className={`list-decimal list-inside text-xs space-y-1.5 ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>

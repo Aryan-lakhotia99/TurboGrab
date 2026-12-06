@@ -7,7 +7,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   startBatchDownloads: (items) => ipcRenderer.invoke('start-batch-downloads', items),
   pauseDownload: (id) => ipcRenderer.invoke('pause-download', id),
   resumeDownload: (id) => ipcRenderer.invoke('resume-download', id),
+  retryDownload: (id) => ipcRenderer.invoke('retry-download', id),
   cancelDownload: (id, deleteFile) => ipcRenderer.invoke('cancel-download', id, deleteFile),
+  checkBridgeStatus: () => ipcRenderer.invoke('check-bridge-status'),
+  probeMedia: (url) => ipcRenderer.invoke('probe-media', url),
   bulkPause: () => ipcRenderer.invoke('bulk-pause'),
   bulkResume: () => ipcRenderer.invoke('bulk-resume'),
   bulkDelete: (completedOnly) => ipcRenderer.invoke('bulk-delete', completedOnly),
@@ -49,11 +52,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('prompt-download-location', handler);
     return () => ipcRenderer.removeListener('prompt-download-location', handler);
   },
+  consumePendingPrompts: () => ipcRenderer.invoke('consume-pending-prompts'),
 
   // Browser Integration & Native Messaging
   detectBrowsers: () => ipcRenderer.invoke('detect-browsers'),
   getSystemInfo: () => ipcRenderer.invoke('get-system-info'),
-  registerNativeHost: () => ipcRenderer.invoke('register-native-host'),
+  registerNativeHost: (extensionId) => ipcRenderer.invoke('register-native-host', extensionId),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
   openExternalUrl: (url) => ipcRenderer.invoke('open-external-url', url),
   launchBrowserExtension: (browserId) => ipcRenderer.invoke('launch-browser-extension', browserId),

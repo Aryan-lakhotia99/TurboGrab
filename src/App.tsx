@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { AlertCircle, X } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { Navbar } from './components/Navbar';
 import { DashboardView } from './components/DashboardView';
@@ -17,8 +18,34 @@ import { SpeedLimiterModal } from './components/SpeedLimiterModal';
 import { MediaSnifferModal } from './components/MediaSnifferModal';
 import { ClipboardPrompt } from './components/ClipboardPrompt';
 import { MiniFloatingBar } from './components/MiniFloatingBar';
-import { api } from './services/api';
-import { DownloadItem, EngineStats, SidebarView } from './types';
+import { OnboardingWizardModal } from './components/OnboardingWizardModal';
+import { ExtensionBridgeStatus } from './components/ExtensionBridgeStatus';
+import { api, StartDownloadParams } from './services/api';
+import { DownloadItem, EngineStats, InterceptPayload, SidebarView } from './types';
+
+interface NewDownloadDraft {
+  url: string;
+  filename: string;
+  folder: string;
+  cookies: string;
+  referrer: string;
+  userAgent: string;
+  authorization: string;
+  isStream: boolean;
+  quality: string;
+}
+
+const EMPTY_DRAFT: NewDownloadDraft = {
+  url: '',
+  filename: '',
+  folder: '',
+  cookies: '',
+  referrer: '',
+  userAgent: '',
+  authorization: '',
+  isStream: false,
+  quality: '',
+};
 
 export const App: React.FC = () => {
   const [currentView, setCurrentView] = useState<SidebarView>('dashboard');
@@ -31,79 +58,203 @@ export const App: React.FC = () => {
   });
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [isDark, setIsDark] = useState(false);
+  const [isDark, setIsDark] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('turbograb_theme') === 'dark';
+    } catch (_) {
+      return false;
+    }
+  });
+  const [clipboardMonitorEnabled, setClipboardMonitorEnabled] = useState<boolean>(true);
   const [isMiniMode, setIsMiniMode] = useState(false);
   const [selectedDownload, setSelectedDownload] = useState<DownloadItem | null>(null);
+  const [actionNotice, setActionNotice] = useState<{ type: 'error' | 'info'; message: string } | null>(null);
 
   // Modals
   const [isNewDownloadOpen, setIsNewDownloadOpen] = useState(false);
-  const [newDownloadInitialUrl, setNewDownloadInitialUrl] = useState('');
-  const [newDownloadInitialFilename, setNewDownloadInitialFilename] = useState('');
-  const [newDownloadInitialFolder, setNewDownloadInitialFolder] = useState('');
+  const [newDownloadDraft, setNewDownloadDraft] = useState<NewDownloadDraft>(EMPTY_DRAFT);
   const [isBatchOpen, setIsBatchOpen] = useState(false);
   const [isScheduleOpen, setIsScheduleOpen] = useState(false);
   const [isSpeedLimiterOpen, setIsSpeedLimiterOpen] = useState(false);
   const [isMediaSnifferOpen, setIsMediaSnifferOpen] = useState(false);
+  const [isWizardOpen, setIsWizardOpen] = useState(false);
 
-  const fetchState = async () => {
+  const selectedDownloadIdRef = useRef<string | null>(null);
+  const fetchSeqRef = useRef(0);
+  const isMiniModeRef = useRef(isMiniMode);
+  const isNewDownloadOpenRef = useRef(isNewDownloadOpen);
+  const promptQueueRef = useRef<InterceptPayload[]>([]);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    selectedDownloadIdRef.current = selectedDownload?.id ?? null;
+  }, [selectedDownload?.id]);
+
+  useEffect(() => {
+    isMiniModeRef.current = isMiniMode;
+  }, [isMiniMode]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDark);
+    try {
+      localStorage.setItem('turbograb_theme', isDark ? 'dark' : 'light');
+    } catch (_) {}
+  }, [isDark]);
+
+  const syncSettingsFromBackend = useCallback(async () => {
+    try {
+      const s = await api.getAllSettings();
+      if (s && typeof s.theme === 'string') {
+        setIsDark(s.theme === 'dark');
+      }
+      if (s && typeof s.clipboard_monitor === 'string') {
+        setClipboardMonitorEnabled(s.clipboard_monitor !== 'false');
+      }
+    } catch (_) {}
+  }, []);
+
+  useEffect(() => {
+    syncSettingsFromBackend();
+  }, [syncSettingsFromBackend]);
+
+  const handleToggleTheme = useCallback(() => {
+    setIsDark((prev) => {
+      const next = !prev;
+      api.setSetting('theme', next ? 'dark' : 'light').catch(() => {});
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    isNewDownloadOpenRef.current = isNewDownloadOpen;
+  }, [isNewDownloadOpen]);
+
+  const showNotice = useCallback((type: 'error' | 'info', message: string) => {
+    setActionNotice({ type, message });
+    if (noticeTimerRef.current) {
+      clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = setTimeout(() => {
+      setActionNotice(null);
+    }, 6000);
+  }, []);
+
+  const notifyError = useCallback((actionLabel: string, err: unknown) => {
+    const detail = err instanceof Error ? err.message : String(err || 'Unknown error');
+    showNotice('error', `${actionLabel}: ${detail}`);
+  }, [showNotice]);
+
+  const openNewDownloadWithDraft = useCallback((partial: Partial<NewDownloadDraft> = {}) => {
+    setNewDownloadDraft({ ...EMPTY_DRAFT, ...partial });
+    setIsNewDownloadOpen(true);
+  }, []);
+
+  const applyInterceptPayload = useCallback((payload: InterceptPayload) => {
+    openNewDownloadWithDraft({
+      url: payload.url || '',
+      filename: payload.filename || payload.title || '',
+      folder: payload.destination_folder || '',
+      cookies: payload.cookies || '',
+      referrer: payload.referrer || '',
+      userAgent: payload.user_agent || payload.userAgent || '',
+      authorization: payload.authorization || '',
+      isStream: Boolean(payload.is_stream ?? payload.isStream),
+      quality: payload.quality || '',
+    });
+  }, [openNewDownloadWithDraft]);
+
+  const enqueueInterceptPrompt = useCallback((payload: InterceptPayload) => {
+    if (!payload || !payload.url) return;
+    if (!isNewDownloadOpenRef.current) {
+      applyInterceptPayload(payload);
+    } else {
+      promptQueueRef.current.push(payload);
+    }
+  }, [applyInterceptPayload]);
+
+  const closeNewDownloadModal = useCallback(() => {
+    setIsNewDownloadOpen(false);
+    setNewDownloadDraft(EMPTY_DRAFT);
+    const nextPrompt = promptQueueRef.current.shift();
+    if (nextPrompt) {
+      setTimeout(() => applyInterceptPayload(nextPrompt), 0);
+    }
+  }, [applyInterceptPayload]);
+
+  const fetchState = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     try {
       const [items, currentStats] = await Promise.all([
         api.getAllDownloads(),
         api.getQueueStats(),
       ]);
+      if (seq !== fetchSeqRef.current) return;
+
       setDownloads(items);
       setStats(currentStats);
 
-      // Keep selected download synced
-      if (selectedDownload) {
-        const updated = items.find(d => d.id === selectedDownload.id);
-        if (updated) setSelectedDownload(updated);
+      const curSelectedId = selectedDownloadIdRef.current;
+      if (curSelectedId) {
+        const updated = items.find(d => d.id === curSelectedId);
+        setSelectedDownload(updated ?? null);
       }
     } catch (err) {
       console.error('Error fetching state:', err);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchState();
     const interval = setInterval(fetchState, 750);
     return () => clearInterval(interval);
-  }, [selectedDownload?.id]);
+  }, [fetchState]);
 
   // IDM-Style Interception Prompt from Browser Extension or Native Host
   useEffect(() => {
-    const unsubscribe = api.onPromptDownloadLocation((payload: any) => {
-      if (payload && payload.url) {
-        setNewDownloadInitialUrl(payload.url);
-        setNewDownloadInitialFilename(payload.filename || payload.title || '');
-        setNewDownloadInitialFolder(payload.destination_folder || '');
-        setIsNewDownloadOpen(true);
-      }
+    const unsubscribe = api.onPromptDownloadLocation((payload) => {
+      enqueueInterceptPrompt(payload);
     });
-    return () => unsubscribe();
-  }, []);
 
-  // Drag and drop URL support
+    api
+      .consumePendingPrompts()
+      .then((pending) => {
+        pending.forEach(enqueueInterceptPrompt);
+      })
+      .catch((err) => {
+        console.warn('Failed to consume pending intercept prompts:', err);
+      });
+
+    return () => unsubscribe();
+  }, [enqueueInterceptPrompt]);
+
+  const handleToggleMiniMode = useCallback(async () => {
+    const nextMode = !isMiniModeRef.current;
+    try {
+      await api.toggleMiniMode(nextMode);
+      setIsMiniMode(nextMode);
+    } catch (err) {
+      notifyError('Failed to toggle mini mode', err);
+    }
+  }, [notifyError]);
+
+  // Drag and drop URL support & keyboard shortcuts
   useEffect(() => {
     const handleDragOver = (e: DragEvent) => e.preventDefault();
     const handleDrop = (e: DragEvent) => {
       e.preventDefault();
       const text = e.dataTransfer?.getData('text/plain');
       if (text && (text.startsWith('http://') || text.startsWith('https://'))) {
-        setNewDownloadInitialUrl(text.trim());
-        setIsNewDownloadOpen(true);
+        openNewDownloadWithDraft({ url: text.trim() });
       }
     };
 
     window.addEventListener('dragover', handleDragOver);
     window.addEventListener('drop', handleDrop);
 
-    // Keyboard shortcuts
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault();
-        setNewDownloadInitialUrl('');
-        setIsNewDownloadOpen(true);
+        openNewDownloadWithDraft();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         setIsBatchOpen(true);
@@ -112,11 +263,12 @@ export const App: React.FC = () => {
         handleToggleMiniMode();
       } else if (e.key === 'Escape') {
         setSelectedDownload(null);
-        setIsNewDownloadOpen(false);
+        closeNewDownloadModal();
         setIsBatchOpen(false);
         setIsScheduleOpen(false);
         setIsSpeedLimiterOpen(false);
         setIsMediaSnifferOpen(false);
+        setIsWizardOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -126,77 +278,117 @@ export const App: React.FC = () => {
       window.removeEventListener('drop', handleDrop);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isMiniMode]);
+  }, [openNewDownloadWithDraft, closeNewDownloadModal, handleToggleMiniMode]);
 
-  const handleStartDownload = async (params: {
-    url: string;
-    filename?: string;
-    destination_folder?: string;
-    cookies?: string;
-    referrer?: string;
-    is_stream?: boolean;
-    connections?: number;
-    mode?: 'normal' | 'high_speed' | 'smart';
-  }) => {
+  const handleStartDownload = async (params: StartDownloadParams) => {
     await api.startDownload(params);
-    fetchState();
+    await fetchState();
   };
 
   const handleStartBatch = async (items: { url: string; filename?: string; category?: string }[]) => {
-    await api.startBatchDownloads(items);
-    fetchState();
+    try {
+      await api.startBatchDownloads(items);
+      await fetchState();
+    } catch (err) {
+      notifyError('Failed to start batch downloads', err);
+    }
   };
 
   const handlePause = async (id: string) => {
-    await api.pauseDownload(id);
-    fetchState();
+    try {
+      await api.pauseDownload(id);
+      await fetchState();
+    } catch (err) {
+      notifyError('Failed to pause download', err);
+    }
   };
 
   const handleResume = async (id: string) => {
-    await api.resumeDownload(id);
-    fetchState();
+    try {
+      await api.resumeDownload(id);
+      await fetchState();
+    } catch (err) {
+      notifyError('Failed to resume download', err);
+    }
+  };
+
+  const handleRetry = async (id: string) => {
+    try {
+      await api.retryDownload(id);
+      await fetchState();
+    } catch (err) {
+      notifyError('Failed to retry download', err);
+    }
   };
 
   const handleCancel = async (id: string, deleteFile = false) => {
-    await api.cancelDownload(id, deleteFile);
-    if (selectedDownload && selectedDownload.id === id) {
-      setSelectedDownload(null);
+    try {
+      await api.cancelDownload(id, deleteFile);
+      if (selectedDownloadIdRef.current === id) {
+        setSelectedDownload(null);
+      }
+      await fetchState();
+    } catch (err) {
+      notifyError('Failed to remove download', err);
     }
-    fetchState();
   };
 
   const handleBulkPause = async () => {
-    await api.bulkPause();
-    fetchState();
+    try {
+      await api.bulkPause();
+      await fetchState();
+    } catch (err) {
+      notifyError('Failed to pause active downloads', err);
+    }
   };
 
   const handleBulkResume = async () => {
-    await api.bulkResume();
-    fetchState();
+    try {
+      await api.bulkResume();
+      await fetchState();
+    } catch (err) {
+      notifyError('Failed to resume paused downloads', err);
+    }
   };
 
   const handleBulkDelete = async (completedOnly = false) => {
-    await api.bulkDelete(completedOnly);
-    fetchState();
+    try {
+      await api.bulkDelete(completedOnly);
+      await fetchState();
+    } catch (err) {
+      notifyError('Failed to clear downloads', err);
+    }
   };
 
   const handleOpenFolder = async (filepath: string) => {
-    await api.openFolder(filepath);
+    try {
+      const ok = await api.openFolder(filepath);
+      if (!ok) {
+        showNotice('error', `Folder not found: ${filepath || 'Downloads'}`);
+      }
+    } catch (err) {
+      notifyError('Failed to open folder', err);
+    }
   };
 
   const handleOpenFile = async (filepath: string) => {
-    await api.openFile(filepath);
+    try {
+      const ok = await api.openFile(filepath);
+      if (!ok) {
+        showNotice('error', `File not found on disk: ${filepath || 'unknown path'}`);
+      }
+    } catch (err) {
+      notifyError('Failed to open file', err);
+    }
   };
 
   const handleSaveSpeedLimit = async (limitBps: number) => {
-    await api.setSpeedLimit(limitBps);
-    fetchState();
-  };
-
-  const handleToggleMiniMode = async () => {
-    const nextMode = !isMiniMode;
-    setIsMiniMode(nextMode);
-    await api.toggleMiniMode(nextMode);
+    try {
+      await api.setSpeedLimit(limitBps);
+      await fetchState();
+    } catch (err) {
+      notifyError('Failed to update speed limit', err);
+    }
   };
 
   if (isMiniMode) {
@@ -206,6 +398,7 @@ export const App: React.FC = () => {
         onRestore={handleToggleMiniMode}
         onBulkPause={handleBulkPause}
         onBulkResume={handleBulkResume}
+        isDark={isDark}
       />
     );
   }
@@ -220,7 +413,7 @@ export const App: React.FC = () => {
         onSelectView={(v) => setCurrentView(v)}
         downloads={downloads}
         isDark={isDark}
-        onToggleTheme={() => setIsDark(!isDark)}
+        onToggleTheme={handleToggleTheme}
       />
 
       {/* Main View Area */}
@@ -230,10 +423,7 @@ export const App: React.FC = () => {
           stats={stats}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          onOpenNewDownload={() => {
-            setNewDownloadInitialUrl('');
-            setIsNewDownloadOpen(true);
-          }}
+          onOpenNewDownload={() => openNewDownloadWithDraft()}
           onOpenBatchDownload={() => setIsBatchOpen(true)}
           onOpenScheduleModal={() => setIsScheduleOpen(true)}
           onOpenSpeedLimiter={() => setIsSpeedLimiterOpen(true)}
@@ -243,22 +433,46 @@ export const App: React.FC = () => {
           isDark={isDark}
         />
 
+        {actionNotice && (
+          <div className={`mx-6 mt-3 px-4 py-2.5 rounded-panel border text-xs flex items-center justify-between gap-3 ${
+            actionNotice.type === 'error'
+              ? isDark
+                ? 'bg-red-950/50 border-red-900 text-red-200'
+                : 'bg-red-50 border-red-200 text-red-700'
+              : isDark
+              ? 'bg-indigo-950/50 border-indigo-900 text-indigo-200'
+              : 'bg-indigo-50 border-indigo-200 text-indigo-700'
+          }`}>
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span className="truncate">{actionNotice.message}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActionNotice(null)}
+              className="p-0.5 rounded hover:bg-black/10 shrink-0"
+              aria-label="Dismiss notification"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* View Switcher */}
         <main className="flex-1 overflow-hidden flex flex-col">
           {currentView === 'dashboard' ? (
             <DashboardView
               downloads={downloads}
               stats={stats}
-              onOpenNewDownload={(initUrl) => {
-                setNewDownloadInitialUrl(initUrl || '');
-                setIsNewDownloadOpen(true);
-              }}
+              searchQuery={searchQuery}
+              onOpenNewDownload={(initUrl) => openNewDownloadWithDraft({ url: initUrl || '' })}
               onOpenBatchDownload={() => setIsBatchOpen(true)}
               onOpenMediaSniffer={() => setIsMediaSnifferOpen(true)}
               onOpenSpeedLimiter={() => setIsSpeedLimiterOpen(true)}
               onOpenScheduleModal={() => setIsScheduleOpen(true)}
               onPause={handlePause}
               onResume={handleResume}
+              onRetry={handleRetry}
               onCancel={handleCancel}
               onOpenFolder={handleOpenFolder}
               onOpenFile={handleOpenFile}
@@ -266,8 +480,12 @@ export const App: React.FC = () => {
               onBulkPause={handleBulkPause}
               onBulkResume={handleBulkResume}
               onBulkDelete={handleBulkDelete}
-              onQuickDownload={(url) => {
-                handleStartDownload({ url });
+              onQuickDownload={async (url) => {
+                try {
+                  await handleStartDownload({ url });
+                } catch (err) {
+                  notifyError('Failed to start download', err);
+                }
               }}
               onNavigateView={(view) => setCurrentView(view)}
               isDark={isDark}
@@ -279,10 +497,7 @@ export const App: React.FC = () => {
             />
           ) : currentView === 'history' ? (
             <HistoryView
-              onReDownload={(url) => {
-                setNewDownloadInitialUrl(url);
-                setIsNewDownloadOpen(true);
-              }}
+              onReDownload={(url) => openNewDownloadWithDraft({ url })}
               onOpenFolder={handleOpenFolder}
               isDark={isDark}
             />
@@ -297,10 +512,13 @@ export const App: React.FC = () => {
             <SettingsView
               isDark={isDark}
               onOpenFolder={handleOpenFolder}
+              onOpenWizard={() => setIsWizardOpen(true)}
+              onSettingsUpdated={syncSettingsFromBackend}
             />
           ) : currentView === 'browser-integration' ? (
             <BrowserIntegrationView
               isDark={isDark}
+              onOpenWizard={() => setIsWizardOpen(true)}
             />
           ) : (
             <ActiveQueueDashboard
@@ -309,6 +527,7 @@ export const App: React.FC = () => {
               searchQuery={searchQuery}
               onPause={handlePause}
               onResume={handleResume}
+              onRetry={handleRetry}
               onCancel={handleCancel}
               onOpenFolder={handleOpenFolder}
               onOpenFile={handleOpenFile}
@@ -327,35 +546,42 @@ export const App: React.FC = () => {
         item={selectedDownload}
         onClose={() => setSelectedDownload(null)}
         onOpenFolder={handleOpenFolder}
+        onRetry={handleRetry}
         isDark={isDark}
       />
 
       {/* Clipboard URL Prompt */}
       <ClipboardPrompt
-        onStartDownload={(url) => {
-          setNewDownloadInitialUrl(url);
-          setIsNewDownloadOpen(true);
-        }}
+        enabled={clipboardMonitorEnabled}
+        onStartDownload={(url) => openNewDownloadWithDraft({ url })}
+        isDark={isDark}
       />
+
+      {/* Extension Bridge Status Indicator */}
+      <ExtensionBridgeStatus isDark={isDark} />
 
       {/* Genesis Modals */}
       <NewDownloadModal
         isOpen={isNewDownloadOpen}
-        initialUrl={newDownloadInitialUrl}
-        initialFilename={newDownloadInitialFilename}
-        initialFolder={newDownloadInitialFolder}
-        onClose={() => {
-          setIsNewDownloadOpen(false);
-          setNewDownloadInitialFilename('');
-          setNewDownloadInitialFolder('');
-        }}
+        initialUrl={newDownloadDraft.url}
+        initialFilename={newDownloadDraft.filename}
+        initialFolder={newDownloadDraft.folder}
+        initialCookies={newDownloadDraft.cookies}
+        initialReferrer={newDownloadDraft.referrer}
+        initialUserAgent={newDownloadDraft.userAgent}
+        initialAuthorization={newDownloadDraft.authorization}
+        initialIsStream={newDownloadDraft.isStream}
+        initialQuality={newDownloadDraft.quality}
+        onClose={closeNewDownloadModal}
         onStartDownload={handleStartDownload}
+        isDark={isDark}
       />
 
       <BatchDownloadModal
         isOpen={isBatchOpen}
         onClose={() => setIsBatchOpen(false)}
         onStartBatch={handleStartBatch}
+        isDark={isDark}
       />
 
       <ScheduleDownloadModal
@@ -363,6 +589,7 @@ export const App: React.FC = () => {
         onClose={() => setIsScheduleOpen(false)}
         downloads={downloads}
         onScheduled={fetchState}
+        isDark={isDark}
       />
 
       <SpeedLimiterModal
@@ -370,18 +597,33 @@ export const App: React.FC = () => {
         currentLimitBps={stats.speed_limit_bps}
         onClose={() => setIsSpeedLimiterOpen(false)}
         onSaveLimit={handleSaveSpeedLimit}
+        isDark={isDark}
       />
 
       <MediaSnifferModal
         isOpen={isMediaSnifferOpen}
         onClose={() => setIsMediaSnifferOpen(false)}
-        onStartStreamDownload={(url, quality) => {
-          handleStartDownload({
-            url,
-            filename: `Stream_${quality}_${Date.now()}.mp4`,
-            is_stream: true,
-          });
+        isDark={isDark}
+        onStartStreamDownload={async (url, quality, title) => {
+          try {
+            const ext = quality === 'audio' ? 'mp3' : 'mp4';
+            const base = title ? `${title}.${ext}` : `Stream_${quality}_${Date.now()}.${ext}`;
+            await handleStartDownload({
+              url,
+              filename: base,
+              is_stream: true,
+              quality,
+            });
+          } catch (err) {
+            notifyError('Failed to start stream download', err);
+          }
         }}
+      />
+
+      <OnboardingWizardModal
+        isOpen={isWizardOpen}
+        onClose={() => setIsWizardOpen(false)}
+        isDark={isDark}
       />
     </div>
   );

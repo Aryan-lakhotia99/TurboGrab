@@ -21,6 +21,11 @@
     </div>
   </div>
 
+  <div id="statusBanner" class="status-banner hidden" role="status" aria-live="polite">
+    <span id="bannerText"></span>
+    <button id="bannerClose" class="banner-close" type="button" aria-label="Dismiss">&times;</button>
+  </div>
+
   <div class="control-row">
     <span class="control-label">Automatic Interception</span>
     <label class="switch">
@@ -32,13 +37,16 @@
   <div class="section-title">Manual Acceleration</div>
   <div class="input-group">
     <input type="url" id="manualUrl" placeholder="Paste direct download or YouTube/stream link..." />
-    <select id="manualQuality" class="quality-select" title="Target Video Quality">
+    <select id="manualQuality" class="quality-select" title="Target Video Quality (High to Low)">
+      <option value="best" selected>Auto (Best Available)</option>
       <option value="2160p">4K Ultra HD (2160p)</option>
       <option value="1440p">2K Quad HD (1440p)</option>
-      <option value="1080p" selected>1080p Full HD</option>
+      <option value="1080p">1080p Full HD</option>
       <option value="720p">720p HD</option>
       <option value="480p">480p SD</option>
-      <option value="360p">360p Mobile</option>
+      <option value="360p">360p</option>
+      <option value="240p">240p</option>
+      <option value="144p">144p</option>
       <option value="audio">Audio Track (MP3)</option>
     </select>
     <button id="sendManualBtn" class="btn-primary">Grab</button>
@@ -54,8 +62,8 @@
   </div>
 
   <div class="footer">
-    <button id="reconnectBtn" class="btn-link">Reconnect Desktop Host</button>
-    <span class="ws-info">Port: 48123</span>
+    <button id="reconnectBtn" class="btn-link" type="button">Reconnect Desktop Host</button>
+    <span id="engineInfo" class="ws-info">Port: 48123</span>
   </div>
 
   <script src="popup.js"></script>

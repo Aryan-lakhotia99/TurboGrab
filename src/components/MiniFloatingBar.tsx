@@ -7,6 +7,7 @@ interface MiniFloatingBarProps {
   onRestore: () => void;
   onBulkPause: () => void;
   onBulkResume: () => void;
+  isDark?: boolean;
 }
 
 export const MiniFloatingBar: React.FC<MiniFloatingBarProps> = ({
@@ -14,6 +15,7 @@ export const MiniFloatingBar: React.FC<MiniFloatingBarProps> = ({
   onRestore,
   onBulkPause,
   onBulkResume,
+  isDark = false,
 }) => {
   const formatSpeed = (bps: number) => {
     if (bps === 0) return '0.0 MB/s';
@@ -23,15 +25,19 @@ export const MiniFloatingBar: React.FC<MiniFloatingBarProps> = ({
   };
 
   return (
-    <div className="h-screen w-screen bg-white flex flex-col justify-between p-4 border border-genesis-border select-none">
+    <div className={`h-screen w-screen flex flex-col justify-between p-4 border select-none ${
+      isDark ? 'bg-gray-900 border-gray-800 text-gray-100' : 'bg-white border-genesis-border text-genesis-text-primary'
+    }`}>
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <div className="h-7 w-7 rounded bg-genesis-primary flex items-center justify-center text-white">
             <Zap className="h-4 w-4 fill-white" />
           </div>
           <div>
-            <span className="font-display font-bold text-xs block text-genesis-text-primary leading-tight">TurboGrab Mini</span>
-            <span className="font-mono text-[10px] text-genesis-text-secondary">
+            <span className={`font-display font-bold text-xs block leading-tight ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`}>
+              TurboGrab Mini
+            </span>
+            <span className={`font-mono text-[10px] ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
               {stats.active_downloads} Active Tasks
             </span>
           </div>
@@ -39,15 +45,17 @@ export const MiniFloatingBar: React.FC<MiniFloatingBarProps> = ({
 
         <button
           onClick={onRestore}
-          className="p-1.5 rounded hover:bg-genesis-muted text-genesis-text-secondary hover:text-genesis-text-primary"
+          className={`p-1.5 rounded ${isDark ? 'hover:bg-gray-800 text-gray-400 hover:text-gray-200' : 'hover:bg-genesis-muted text-genesis-text-secondary hover:text-genesis-text-primary'}`}
           title="Restore Full Dashboard"
         >
           <Maximize2 className="h-4 w-4" />
         </button>
       </div>
 
-      <div className="p-3 bg-genesis-background rounded border border-genesis-border text-center">
-        <span className="text-[10px] uppercase font-bold text-genesis-text-secondary block">Aggregate Throughput</span>
+      <div className={`p-3 rounded border text-center ${isDark ? 'bg-gray-950 border-gray-800' : 'bg-genesis-background border-genesis-border'}`}>
+        <span className={`text-[10px] uppercase font-bold block ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
+          Aggregate Throughput
+        </span>
         <span className="font-mono font-bold text-lg text-genesis-primary">
           {formatSpeed(stats.global_speed_bps)}
         </span>

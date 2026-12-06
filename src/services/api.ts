@@ -4,7 +4,8 @@ import {
   HistoryItem,
   CategoryItem,
   ScheduledTask,
-  AnalyticsData
+  AnalyticsData,
+  InterceptPayload
 } from '../types';
 
 const getElectronAPI = () => {
@@ -14,7 +15,19 @@ const getElectronAPI = () => {
   return null;
 };
 
-// Fallback in-memory state for standalone browser preview
+type TauriInvokeFn = <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+
+const getTauriInvoke = (): TauriInvokeFn | null => {
+  if (typeof window !== 'undefined') {
+    const internals = (window as any).__TAURI_INTERNALS__;
+    if (internals && typeof internals.invoke === 'function') {
+      return internals.invoke.bind(internals) as TauriInvokeFn;
+    }
+  }
+  return null;
+};
+
+// Fallback in-memory state ONLY for standalone browser preview (when neither Electron nor Tauri is active)
 let mockDownloads: DownloadItem[] = [];
 let mockHistory: HistoryItem[] = [];
 let mockCategories: CategoryItem[] = [
@@ -36,29 +49,45 @@ let mockSettings: Record<string, string> = {
 };
 let mockScheduled: ScheduledTask[] = [];
 
+export interface StartDownloadParams {
+  url: string;
+  filename?: string;
+  destination_folder?: string;
+  destination_path?: string;
+  cookies?: string;
+  referrer?: string;
+  user_agent?: string;
+  authorization?: string;
+  is_stream?: boolean;
+  connections?: number;
+  mode?: 'normal' | 'high_speed' | 'smart';
+  quality?: string;
+  checksum_sha256?: string;
+}
+
 export const api = {
   async getAllDownloads(): Promise<DownloadItem[]> {
     const electron = getElectronAPI();
-    if (electron && electron.getAllDownloads) {
-      try {
-        const items = await electron.getAllDownloads();
-        if (Array.isArray(items)) return items;
-      } catch (e) {
-        console.warn('Electron getAllDownloads error:', e);
-      }
+    if (electron) {
+      const items = await electron.getAllDownloads();
+      return Array.isArray(items) ? items : [];
+    }
+    const tauriInvoke = getTauriInvoke();
+    if (tauriInvoke) {
+      const items = await tauriInvoke<DownloadItem[]>('get_all_downloads');
+      return Array.isArray(items) ? items : [];
     }
     return [...mockDownloads];
   },
 
   async getQueueStats(): Promise<EngineStats> {
     const electron = getElectronAPI();
-    if (electron && electron.getQueueStats) {
-      try {
-        const stats = await electron.getQueueStats();
-        if (stats) return stats;
-      } catch (e) {
-        console.warn('Electron getQueueStats error:', e);
-      }
+    if (electron) {
+      return await electron.getQueueStats();
+    }
+    const tauriInvoke = getTauriInvoke();
+    if (tauriInvoke) {
+      return await tauriInvoke<EngineStats>('get_queue_stats');
     }
 
     const active = mockDownloads.filter(d => d.status === 'downloading' || d.status === 'demuxing');
@@ -71,26 +100,25 @@ export const api = {
     };
   },
 
-  async startDownload(params: {
-    url: string;
-    filename?: string;
-    destination_folder?: string;
-    destination_path?: string;
-    cookies?: string;
-    referrer?: string;
-    user_agent?: string;
-    is_stream?: boolean;
-    connections?: number;
-    mode?: 'normal' | 'high_speed' | 'smart';
-    checksum_sha256?: string;
-  }): Promise<string> {
+  async startDownload(params: StartDownloadParams): Promise<string> {
     const electron = getElectronAPI();
-    if (electron && electron.startDownload) {
-      try {
-        return await electron.startDownload(params);
-      } catch (e) {
-        console.warn('Electron startDownload error:', e);
-      }
+    if (electron) {
+      return await electron.startDownload(params);
+    }
+
+    const tauriInvoke = getTauriInvoke();
+    if (tauriInvoke) {
+      return await tauriInvoke<string>('start_download', {
+        url: params.url,
+        filename: params.filename ?? null,
+        cookies: params.cookies ?? null,
+        referrer: params.referrer ?? null,
+        userAgent: params.user_agent ?? null,
+        authorization: params.authorization ?? null,
+        destinationFolder: params.destination_folder ?? null,
+        connections: params.connections ?? null,
+        isStream: !!params.is_stream,
+      });
     }
 
     const id = 'mock_' + Date.now();
@@ -126,12 +154,16 @@ export const api = {
 
   async startBatchDownloads(items: { url: string; filename?: string; category?: string }[]): Promise<string[]> {
     const electron = getElectronAPI();
-    if (electron && electron.startBatchDownloads) {
-      try {
-        return await electron.startBatchDownloads(items);
-      } catch (e) {
-        console.warn('Electron startBatchDownloads error:', e);
+    if (electron) {
+      return await electron.startBatchDownloads(items);
+    }
+    const tauriInvoke = getTauriInvoke();
+    if (tauriInvoke) {
+      const ids: string[] = [];
+      for (const item of items) {
+        ids.push(await this.startDownload({ url: item.url, filename: item.filename }));
       }
+      return ids;
     }
     const ids: string[] = [];
     for (const item of items) {
@@ -142,12 +174,13 @@ export const api = {
 
   async pauseDownload(id: string): Promise<boolean> {
     const electron = getElectronAPI();
-    if (electron && electron.pauseDownload) {
-      try {
-        return await electron.pauseDownload(id);
-      } catch (e) {
-        console.warn('Electron pauseDownload error:', e);
-      }
+    if (electron) {
+      return await electron.pauseDownload(id);
+    }
+    const tauriInvoke = getTauriInvoke();
+    if (tauriInvoke) {
+      await tauriInvoke('pause_download', { id });
+      return true;
     }
     const item = mockDownloads.find(d => d.id === id);
     if (item) {
@@ -159,16 +192,41 @@ export const api = {
 
   async resumeDownload(id: string): Promise<boolean> {
     const electron = getElectronAPI();
-    if (electron && electron.resumeDownload) {
-      try {
-        return await electron.resumeDownload(id);
-      } catch (e) {
-        console.warn('Electron resumeDownload error:', e);
-      }
+    if (electron) {
+      return await electron.resumeDownload(id);
+    }
+    const tauriInvoke = getTauriInvoke();
+    if (tauriInvoke) {
+      await tauriInvoke('resume_download', { id });
+      return true;
     }
     const item = mockDownloads.find(d => d.id === id);
     if (item) {
       item.status = 'downloading';
+      item.error_message = null;
+      item.speed_bps = 10 * 1024 * 1024;
+    }
+    return true;
+  },
+
+  async retryDownload(id: string): Promise<boolean> {
+    const electron = getElectronAPI();
+    if (electron) {
+      if (typeof electron.retryDownload === 'function') {
+        return await electron.retryDownload(id);
+      }
+      return await electron.resumeDownload(id);
+    }
+    const tauriInvoke = getTauriInvoke();
+    if (tauriInvoke) {
+      await tauriInvoke('retry_download', { id });
+      return true;
+    }
+    const item = mockDownloads.find(d => d.id === id);
+    if (item) {
+      item.status = 'downloading';
+      item.error_message = null;
+      item.retry_count = (item.retry_count || 0) + 1;
       item.speed_bps = 10 * 1024 * 1024;
     }
     return true;
@@ -176,12 +234,13 @@ export const api = {
 
   async cancelDownload(id: string, deleteFile = false): Promise<boolean> {
     const electron = getElectronAPI();
-    if (electron && electron.cancelDownload) {
-      try {
-        return await electron.cancelDownload(id, deleteFile);
-      } catch (e) {
-        console.warn('Electron cancelDownload error:', e);
-      }
+    if (electron) {
+      return await electron.cancelDownload(id, deleteFile);
+    }
+    const tauriInvoke = getTauriInvoke();
+    if (tauriInvoke) {
+      await tauriInvoke('cancel_download', { id, deleteFile });
+      return true;
     }
     mockDownloads = mockDownloads.filter(d => d.id !== id);
     return true;
@@ -189,8 +248,18 @@ export const api = {
 
   async bulkPause(): Promise<boolean> {
     const electron = getElectronAPI();
-    if (electron && electron.bulkPause) {
+    if (electron) {
       return await electron.bulkPause();
+    }
+    const tauriInvoke = getTauriInvoke();
+    if (tauriInvoke) {
+      const items = await this.getAllDownloads();
+      for (const item of items) {
+        if (item.status === 'downloading' || item.status === 'demuxing') {
+          await this.pauseDownload(item.id);
+        }
+      }
+      return true;
     }
     mockDownloads.forEach(d => { if (d.status === 'downloading') d.status = 'paused'; });
     return true;
@@ -198,8 +267,18 @@ export const api = {
 
   async bulkResume(): Promise<boolean> {
     const electron = getElectronAPI();
-    if (electron && electron.bulkResume) {
+    if (electron) {
       return await electron.bulkResume();
+    }
+    const tauriInvoke = getTauriInvoke();
+    if (tauriInvoke) {
+      const items = await this.getAllDownloads();
+      for (const item of items) {
+        if (item.status === 'paused') {
+          await this.resumeDownload(item.id);
+        }
+      }
+      return true;
     }
     mockDownloads.forEach(d => { if (d.status === 'paused') d.status = 'downloading'; });
     return true;
@@ -207,8 +286,18 @@ export const api = {
 
   async bulkDelete(completedOnly = false): Promise<boolean> {
     const electron = getElectronAPI();
-    if (electron && electron.bulkDelete) {
+    if (electron) {
       return await electron.bulkDelete(completedOnly);
+    }
+    const tauriInvoke = getTauriInvoke();
+    if (tauriInvoke) {
+      const items = await this.getAllDownloads();
+      for (const item of items) {
+        if (!completedOnly || item.status === 'completed') {
+          await this.cancelDownload(item.id, false);
+        }
+      }
+      return true;
     }
     if (completedOnly) {
       mockDownloads = mockDownloads.filter(d => d.status !== 'completed');
@@ -220,24 +309,38 @@ export const api = {
 
   async openFolder(filepath: string): Promise<boolean> {
     const electron = getElectronAPI();
-    if (electron && electron.openFolder) {
+    if (electron) {
       return await electron.openFolder(filepath);
+    }
+    const tauriInvoke = getTauriInvoke();
+    if (tauriInvoke) {
+      await tauriInvoke('open_download_folder', { filepath });
+      return true;
     }
     return true;
   },
 
   async openFile(filepath: string): Promise<boolean> {
     const electron = getElectronAPI();
-    if (electron && electron.openFile) {
+    if (electron) {
       return await electron.openFile(filepath);
+    }
+    const tauriInvoke = getTauriInvoke();
+    if (tauriInvoke) {
+      return await tauriInvoke<boolean>('open_file', { filepath });
     }
     return true;
   },
 
   async setSpeedLimit(limit_bps: number): Promise<boolean> {
     const electron = getElectronAPI();
-    if (electron && electron.setSpeedLimit) {
+    if (electron) {
       return await electron.setSpeedLimit(limit_bps);
+    }
+    const tauriInvoke = getTauriInvoke();
+    if (tauriInvoke) {
+      await tauriInvoke('set_speed_limit', { limitBps: limit_bps });
+      return true;
     }
     return true;
   },
@@ -414,12 +517,42 @@ export const api = {
     ];
   },
 
-  async registerNativeHost(): Promise<any[]> {
+  async registerNativeHost(extensionId?: string): Promise<any[]> {
     const electron = getElectronAPI();
     if (electron && electron.registerNativeHost) {
-      return await electron.registerNativeHost();
+      return await electron.registerNativeHost(extensionId);
     }
     return [{ key: 'HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.turbograb.host', success: true }];
+  },
+
+  async checkBridgeStatus(): Promise<{ bound: boolean; status: string; port: number; pid?: number; engine?: string }> {
+    const electron = getElectronAPI();
+    if (electron && electron.checkBridgeStatus) {
+      return await electron.checkBridgeStatus();
+    }
+    return { bound: false, status: 'offline', port: 48123 };
+  },
+
+  async probeMedia(url: string): Promise<{
+    success: boolean;
+    isYouTube?: boolean;
+    isHls?: boolean;
+    isDash?: boolean;
+    title?: string;
+    maxHeight?: number;
+    maxQualityLabel?: string;
+    formats?: { value: string; height: number; badge: string; label: string; tierClass?: string; isAudio?: boolean; bandwidth?: number }[];
+    error?: string;
+  }> {
+    const electron = getElectronAPI();
+    if (electron && electron.probeMedia) {
+      return await electron.probeMedia(url);
+    }
+    return {
+      success: false,
+      formats: [],
+      error: 'Media format probing requires the TurboGrab desktop engine.'
+    };
   },
 
   async openExternalUrl(url: string): Promise<boolean> {
@@ -460,22 +593,27 @@ export const api = {
     if (electron && electron.getExtensionPath) {
       return await electron.getExtensionPath();
     }
-    return 'C:\\Users\\Aryan\\Desktop\\projectttt\\extension';
+    return 'extension';
   },
 
   async selectDirectory(defaultPath?: string): Promise<string | null> {
     const electron = getElectronAPI();
     if (electron && electron.selectDirectory) {
-      try {
-        return await electron.selectDirectory(defaultPath);
-      } catch (e) {
-        console.warn('Electron selectDirectory error:', e);
-      }
+      return await electron.selectDirectory(defaultPath);
     }
     return null;
   },
 
-  onPromptDownloadLocation(callback: (payload: any) => void): () => void {
+  async consumePendingPrompts(): Promise<InterceptPayload[]> {
+    const electron = getElectronAPI();
+    if (electron && electron.consumePendingPrompts) {
+      const list = await electron.consumePendingPrompts();
+      return Array.isArray(list) ? list : [];
+    }
+    return [];
+  },
+
+  onPromptDownloadLocation(callback: (payload: InterceptPayload) => void): () => void {
     const electron = getElectronAPI();
     if (electron && electron.onPromptDownloadLocation) {
       return electron.onPromptDownloadLocation(callback);

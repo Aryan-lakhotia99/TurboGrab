@@ -80,8 +80,25 @@
     return null;
   }
 
+  function isYouTubeHost() {
+    const h = window.location.hostname.toLowerCase();
+    return h === 'youtu.be' || h === 'youtube.com' || h.endsWith('.youtube.com');
+  }
+
+  function isYouTubeVideoPage() {
+    if (!isYouTubeHost()) return false;
+    const p = window.location.pathname;
+    return (
+      window.location.hostname.toLowerCase() === 'youtu.be' ||
+      p.startsWith('/watch') ||
+      p.startsWith('/shorts/') ||
+      p.startsWith('/live/') ||
+      p.startsWith('/embed/')
+    );
+  }
+
   function getEffectiveUrl(url) {
-    if (window.location.hostname.includes('youtube.com') || window.location.hostname.includes('youtu.be')) {
+    if (isYouTubeHost()) {
       return window.location.href;
     }
     if (!url || url.startsWith('blob:')) {
@@ -97,65 +114,121 @@
     return false;
   }
 
-  function detectAvailableQualities(mediaEl) {
-    const qualities = {
-      has4K: false,
-      has2K: false,
-      has1080p: true,
-      has720p: true,
-      has480p: true,
-      has360p: true
+  function buildFallbackFormats(mediaEl) {
+    // Never guess or promise resolutions higher than what is genuinely observed on the player
+    let observedHeight = 0;
+    if (mediaEl && mediaEl.videoHeight > 0) {
+      observedHeight = mediaEl.videoHeight;
+    }
+
+    if (observedHeight > 0) {
+      const tiers = [2160, 1440, 1080, 720, 480, 360, 240, 180, 144];
+      const available = tiers.filter((h) => h <= observedHeight);
+      if (!available.includes(observedHeight)) {
+        available.unshift(observedHeight);
+        available.sort((a, b) => b - a);
+      }
+      const list = available.map((h) => {
+        let badge = `${h}p`;
+        let label = `${h}p`;
+        let tierClass = '';
+        if (h >= 2160) { badge = '4K'; label = `4K Ultra HD (${h}p)`; tierClass = 'q-4k'; }
+        else if (h >= 1440) { badge = '2K'; label = `2K Quad HD (${h}p)`; tierClass = 'q-2k'; }
+        else if (h >= 1080) { badge = `${h}p`; label = `Full HD ${h}p`; tierClass = 'q-hd'; }
+        else if (h >= 720) { badge = `${h}p`; label = `HD ${h}p`; tierClass = 'q-hd'; }
+        else if (h >= 480) { badge = `${h}p`; label = `Standard ${h}p`; }
+        else if (h >= 360) { badge = `${h}p`; label = `Fast ${h}p`; }
+        else { badge = `${h}p`; label = `Low ${h}p`; }
+        return { value: `${h}p`, height: h, badge, label, tierClass, isAudio: false };
+      });
+      list.push({ value: 'audio', height: 0, badge: 'MP3', label: 'Audio Track Only (.mp3)', tierClass: 'q-audio', isAudio: true });
+      return { formats: list, maxHeight: observedHeight, maxQualityLabel: list[0].badge };
+    }
+
+    // When dimensions are not yet known and probe has not returned, show honest Best Available only
+    return {
+      formats: [
+        { value: 'best', height: 0, badge: 'AUTO', label: 'Best Available Quality', tierClass: 'q-hd', isAudio: false },
+        { value: 'audio', height: 0, badge: 'MP3', label: 'Audio Track Only (.mp3)', tierClass: 'q-audio', isAudio: true }
+      ],
+      maxHeight: 0,
+      maxQualityLabel: ''
     };
+  }
 
-    // 1. YouTube Player API
-    try {
-      const ytPlayer = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
-      if (ytPlayer && typeof ytPlayer.getAvailableQualityLevels === 'function') {
-        const levels = ytPlayer.getAvailableQualityLevels();
-        if (Array.isArray(levels)) {
-          if (levels.includes('hd2160') || levels.includes('highres')) qualities.has4K = true;
-          if (levels.includes('hd1440')) qualities.has2K = true;
+  function renderChipQualityOptions(popover, formats) {
+    const container = popover.querySelector('.turbograb-quality-select');
+    if (!container) return;
+    container.textContent = '';
+
+    const list = Array.isArray(formats) && formats.length > 0 ? formats : [];
+    list.forEach((fmt, idx) => {
+      const labelEl = document.createElement('label');
+      labelEl.className = idx === 0 ? 'turbograb-quality-item selected' : 'turbograb-quality-item';
+
+      const radio = document.createElement('input');
+      radio.type = 'radio';
+      radio.name = 'turbograb-q';
+      radio.value = fmt.value;
+      if (idx === 0) radio.checked = true;
+
+      radio.addEventListener('change', () => {
+        container.querySelectorAll('.turbograb-quality-item').forEach((item) => item.classList.remove('selected'));
+        labelEl.classList.add('selected');
+      });
+
+      const badge = document.createElement('span');
+      badge.className = fmt.tierClass ? `q-badge ${fmt.tierClass}` : 'q-badge';
+      badge.textContent = fmt.badge || fmt.value;
+
+      const textNode = document.createTextNode(` ${fmt.label || fmt.value}`);
+
+      labelEl.appendChild(radio);
+      labelEl.appendChild(badge);
+      labelEl.appendChild(textNode);
+      container.appendChild(labelEl);
+    });
+  }
+
+  function refreshChipQualities(chipWrapper, mediaEl, targetUrl, format, resolution, isProtected) {
+    if (!chipWrapper || isProtected) return;
+    const popover = chipWrapper.querySelector('.turbograb-popover');
+    const badgeEl = chipWrapper.querySelector('.turbograb-badge');
+    const qualityEl = popover ? popover.querySelector('.turbograb-info-quality') : null;
+
+    const fallback = buildFallbackFormats(mediaEl);
+    if (popover) renderChipQualityOptions(popover, fallback.formats);
+    if (badgeEl) {
+      badgeEl.textContent = fallback.maxQualityLabel || format;
+    }
+    if (qualityEl) {
+      qualityEl.textContent = fallback.maxHeight > 0
+        ? `Detecting... (observed ${fallback.maxHeight}p)`
+        : (resolution || 'Detecting...');
+    }
+
+    safeSendMessage({ type: 'PROBE_FORMATS', url: targetUrl }, (res) => {
+      if (!res || !res.success || chipWrapper.dataset.currentUrl !== targetUrl) {
+        if (qualityEl && fallback.maxHeight > 0 && chipWrapper.dataset.currentUrl === targetUrl) {
+          qualityEl.textContent = `Max: ${fallback.maxQualityLabel} (${fallback.maxHeight}p)`;
         }
+        return;
       }
-    } catch (_) {}
 
-    // 2. HTML5 Video Dimensions
-    if (mediaEl) {
-      const h = mediaEl.videoHeight || 0;
-      const w = mediaEl.videoWidth || 0;
-      if (h >= 2160 || w >= 3840) {
-        qualities.has4K = true;
-        qualities.has2K = true;
-      } else if (h >= 1440 || w >= 2560) {
-        qualities.has2K = true;
-      }
-    }
-
-    // 3. Page Context / YouTube player response
-    try {
-      if (window.ytInitialPlayerResponse && window.ytInitialPlayerResponse.streamingData) {
-        const formats = window.ytInitialPlayerResponse.streamingData.adaptiveFormats || [];
-        for (const f of formats) {
-          if (f.qualityLabel && f.qualityLabel.includes('2160')) qualities.has4K = true;
-          if (f.qualityLabel && f.qualityLabel.includes('1440')) qualities.has2K = true;
+      if (Array.isArray(res.formats) && res.formats.length > 0) {
+        if (popover) renderChipQualityOptions(popover, res.formats);
+        if (badgeEl && res.maxQualityLabel) {
+          badgeEl.textContent = res.maxQualityLabel;
         }
+        if (qualityEl) {
+          qualityEl.textContent = res.maxHeight > 0
+            ? `Max: ${res.maxQualityLabel} (${res.maxHeight}p)`
+            : (res.maxQualityLabel || resolution || 'Available');
+        }
+      } else if (qualityEl) {
+        qualityEl.textContent = resolution || 'Source Quality';
       }
-    } catch (_) {}
-
-    // 4. Source URL inspection
-    if (mediaEl && mediaEl.currentSrc) {
-      const src = mediaEl.currentSrc.toLowerCase();
-      if (src.includes('2160') || src.includes('4k')) { qualities.has4K = true; qualities.has2K = true; }
-      if (src.includes('1440') || src.includes('2k')) qualities.has2K = true;
-    }
-
-    // 5. Default on YouTube watch pages where high-res is standard
-    if (window.location.hostname.includes('youtube.com') && window.location.pathname.includes('/watch')) {
-      qualities.has4K = true;
-      qualities.has2K = true;
-    }
-
-    return qualities;
+    });
   }
 
   function reportMedia(url, mediaEl, customFormat) {
@@ -192,6 +265,7 @@
           infoUrl.innerText = effectiveUrl;
           infoUrl.title = effectiveUrl;
         }
+        refreshChipQualities(chip, mediaEl, effectiveUrl, format, resolution, isProtected);
       }
     }
   }
@@ -199,21 +273,32 @@
   function attachGrabChip(mediaEl, streamUrl, format, resolution, isProtected) {
     if (ACTIVE_CHIPS.has(mediaEl)) return;
 
-    const detectedQualities = detectAvailableQualities(mediaEl);
-
     const chipWrapper = document.createElement('div');
     chipWrapper.className = 'turbograb-chip-container';
     chipWrapper.dataset.currentUrl = streamUrl;
 
     const chipBtn = document.createElement('button');
     chipBtn.className = `turbograb-grab-chip ${isProtected ? 'turbograb-chip-protected' : ''}`;
+    chipBtn.title = 'Click to open TurboGrab • Drag to move anywhere';
     chipBtn.innerHTML = `
+      <span class="turbograb-drag-grip" aria-hidden="true">
+        <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor">
+          <circle cx="2.5" cy="2.5" r="1.2"/><circle cx="7.5" cy="2.5" r="1.2"/>
+          <circle cx="2.5" cy="7" r="1.2"/><circle cx="7.5" cy="7" r="1.2"/>
+          <circle cx="2.5" cy="11.5" r="1.2"/><circle cx="7.5" cy="11.5" r="1.2"/>
+        </svg>
+      </span>
       <svg class="turbograb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
         <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
       </svg>
       <span>TurboGrab</span>
-      <span class="turbograb-badge ${isProtected ? 'badge-protected' : ''}">${isProtected ? 'PROTECTED' : (detectedQualities.has4K ? '4K' : (detectedQualities.has2K ? '2K' : format))}</span>
+      <span class="turbograb-badge"></span>
     `;
+    const badgeEl = chipBtn.querySelector('.turbograb-badge');
+    if (badgeEl) {
+      if (isProtected) badgeEl.classList.add('badge-protected');
+      badgeEl.textContent = isProtected ? 'PROTECTED' : format;
+    }
 
     const popover = document.createElement('div');
     popover.className = 'turbograb-popover hidden';
@@ -223,18 +308,18 @@
           <svg class="turbograb-icon" viewBox="0 0 24 24" fill="none" stroke="#6366F1" stroke-width="2">
             <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
           </svg>
-          <span class="turbograb-popover-title">${isProtected ? 'Protected Media Stream' : 'Accelerate Video Download'}</span>
+          <span class="turbograb-popover-title"></span>
         </div>
         <span class="turbograb-close">&times;</span>
       </div>
       <div class="turbograb-popover-body">
         <div class="turbograb-info-row">
           <span class="turbograb-info-label">Format:</span>
-          <span class="turbograb-info-val">${format}</span>
+          <span class="turbograb-info-val turbograb-info-format"></span>
         </div>
         <div class="turbograb-info-row">
           <span class="turbograb-info-label">Quality:</span>
-          <span class="turbograb-info-val">${resolution} ${detectedQualities.has4K ? '(4K Available)' : (detectedQualities.has2K ? '(2K Available)' : '')}</span>
+          <span class="turbograb-info-val turbograb-info-quality"></span>
         </div>
         ${isProtected ? `
           <div class="turbograb-protected-notice">
@@ -244,45 +329,12 @@
         ` : `
           <div class="turbograb-info-row">
             <span class="turbograb-info-label">Source URL:</span>
-            <span class="turbograb-info-url" title="${streamUrl}">${streamUrl}</span>
+            <span class="turbograb-info-url"></span>
           </div>
           <div class="turbograb-quality-header">
-            <span>Select Quality to Download:</span>
+            <span>Select Quality (High → Low):</span>
           </div>
-          <div class="turbograb-quality-select">
-            ${detectedQualities.has4K ? `
-            <label class="turbograb-quality-item">
-              <input type="radio" name="turbograb-q" value="2160p" />
-              <span class="q-badge q-4k">4K</span> Ultra HD 2160p (4K)
-            </label>
-            ` : ''}
-            ${detectedQualities.has2K ? `
-            <label class="turbograb-quality-item">
-              <input type="radio" name="turbograb-q" value="1440p" />
-              <span class="q-badge q-2k">2K</span> Quad HD 1440p (2K)
-            </label>
-            ` : ''}
-            <label class="turbograb-quality-item selected">
-              <input type="radio" name="turbograb-q" value="1080p" checked />
-              <span class="q-badge q-hd">1080p</span> Full HD 1080p
-            </label>
-            <label class="turbograb-quality-item">
-              <input type="radio" name="turbograb-q" value="720p" />
-              <span class="q-badge q-hd">720p</span> HD 720p
-            </label>
-            <label class="turbograb-quality-item">
-              <input type="radio" name="turbograb-q" value="480p" />
-              <span class="q-badge">480p</span> Standard 480p
-            </label>
-            <label class="turbograb-quality-item">
-              <input type="radio" name="turbograb-q" value="360p" />
-              <span class="q-badge">360p</span> Fast 360p
-            </label>
-            <label class="turbograb-quality-item">
-              <input type="radio" name="turbograb-q" value="audio" />
-              <span class="q-badge q-audio">MP3</span> Audio Track Only (.mp3)
-            </label>
-          </div>
+          <div class="turbograb-quality-select"></div>
         `}
       </div>
       <div class="turbograb-popover-footer">
@@ -295,27 +347,175 @@
       </div>
     `;
 
+    // Populate all dynamic/untrusted text & attributes safely via textContent/setAttribute (no HTML injection)
+    const titleEl = popover.querySelector('.turbograb-popover-title');
+    if (titleEl) titleEl.textContent = isProtected ? 'Protected Media Stream' : 'Accelerate Video Download';
+
+    const formatEl = popover.querySelector('.turbograb-info-format');
+    if (formatEl) formatEl.textContent = String(format || 'Media Stream');
+
+    const qualityEl = popover.querySelector('.turbograb-info-quality');
+    if (qualityEl) {
+      qualityEl.textContent = resolution || 'Dynamic Auto';
+    }
+
+    const urlEl = popover.querySelector('.turbograb-info-url');
+    if (urlEl) {
+      urlEl.textContent = String(streamUrl || '');
+      urlEl.setAttribute('title', String(streamUrl || ''));
+    }
+
     chipWrapper.appendChild(chipBtn);
     chipWrapper.appendChild(popover);
+    refreshChipQualities(chipWrapper, mediaEl, streamUrl, format, resolution, isProtected);
+
+    let customPos = null; // { left, top } in viewport coordinates once dragged by user
+    let isDragging = false;
+    let justDragged = false;
+
+    function clampPosition(left, top) {
+      const chipWidth = chipBtn.offsetWidth || 160;
+      const chipHeight = chipBtn.offsetHeight || 34;
+      const maxLeft = Math.max(8, window.innerWidth - chipWidth - 8);
+      const maxTop = Math.max(8, window.innerHeight - chipHeight - 8);
+      return {
+        left: Math.min(Math.max(8, left), maxLeft),
+        top: Math.min(Math.max(8, top), maxTop)
+      };
+    }
+
+    function updatePopoverPlacement() {
+      if (popover.classList.contains('hidden')) return;
+      const chipRect = chipBtn.getBoundingClientRect();
+      const popWidth = 320;
+      const popHeight = popover.offsetHeight || 340;
+
+      // Flip horizontally if there is not enough room to the left
+      if (chipRect.right < popWidth + 12) {
+        popover.style.left = '0px';
+        popover.style.right = 'auto';
+      } else {
+        popover.style.left = 'auto';
+        popover.style.right = '0px';
+      }
+
+      // Flip vertically if near the bottom of the viewport
+      if (window.innerHeight - chipRect.bottom < popHeight + 16 && chipRect.top > popHeight + 16) {
+        popover.style.top = 'auto';
+        popover.style.bottom = '42px';
+      } else {
+        popover.style.top = '36px';
+        popover.style.bottom = 'auto';
+      }
+    }
 
     function updatePosition() {
+      if (!mediaEl.isConnected) {
+        cleanupChipListeners();
+        if (chipWrapper.parentNode) chipWrapper.remove();
+        return;
+      }
       const rect = mediaEl.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0 || rect.bottom < 0 || rect.top > window.innerHeight) {
+      if (rect.width === 0 || rect.height === 0 || (!customPos && (rect.bottom < 0 || rect.top > window.innerHeight))) {
         chipWrapper.style.display = 'none';
         return;
       }
       chipWrapper.style.display = 'block';
-      chipWrapper.style.top = `${window.scrollY + rect.top + 14}px`;
-      chipWrapper.style.left = `${window.scrollX + rect.right - 170}px`;
+
+      const target = customPos
+        ? clampPosition(customPos.left, customPos.top)
+        : clampPosition(rect.right - (chipBtn.offsetWidth || 160) - 14, rect.top + 14);
+
+      chipWrapper.style.left = `${target.left}px`;
+      chipWrapper.style.top = `${target.top}px`;
+      updatePopoverPlacement();
+    }
+
+    function cleanupChipListeners() {
+      window.removeEventListener('scroll', updatePosition);
+      window.removeEventListener('resize', updatePosition);
+      document.removeEventListener('fullscreenchange', updatePosition);
+    }
+
+    // Load user's saved position if previously dragged
+    try {
+      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.get(['turbograbChipPos'], (res) => {
+          if (!chrome.runtime.lastError && res && res.turbograbChipPos &&
+              typeof res.turbograbChipPos.left === 'number' &&
+              typeof res.turbograbChipPos.top === 'number') {
+            customPos = res.turbograbChipPos;
+            updatePosition();
+          }
+        });
+      }
+    } catch (_) {}
+
+    function attachDragHandle(handleEl, ignoreSelector) {
+      handleEl.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        if (ignoreSelector && e.target && e.target.closest(ignoreSelector)) return;
+
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const wrapperRect = chipWrapper.getBoundingClientRect();
+        const originLeft = wrapperRect.left;
+        const originTop = wrapperRect.top;
+        let moved = false;
+
+        const onMouseMove = (moveEvent) => {
+          const dx = moveEvent.clientX - startX;
+          const dy = moveEvent.clientY - startY;
+          if (!moved && Math.hypot(dx, dy) < 4) return;
+          if (!moved) {
+            moved = true;
+            isDragging = true;
+            chipWrapper.classList.add('turbograb-dragging');
+          }
+          moveEvent.preventDefault();
+          customPos = clampPosition(originLeft + dx, originTop + dy);
+          chipWrapper.style.left = `${customPos.left}px`;
+          chipWrapper.style.top = `${customPos.top}px`;
+          updatePopoverPlacement();
+        };
+
+        const onMouseUp = () => {
+          window.removeEventListener('mousemove', onMouseMove, true);
+          window.removeEventListener('mouseup', onMouseUp, true);
+          if (moved) {
+            isDragging = false;
+            justDragged = true;
+            chipWrapper.classList.remove('turbograb-dragging');
+            setTimeout(() => { justDragged = false; }, 120);
+            try {
+              if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && customPos) {
+                chrome.storage.local.set({ turbograbChipPos: customPos });
+              }
+            } catch (_) {}
+          }
+        };
+
+        window.addEventListener('mousemove', onMouseMove, true);
+        window.addEventListener('mouseup', onMouseUp, true);
+      });
+    }
+
+    attachDragHandle(chipBtn, null);
+    const popoverHeader = popover.querySelector('.turbograb-popover-header');
+    if (popoverHeader) {
+      attachDragHandle(popoverHeader, '.turbograb-close');
     }
 
     window.addEventListener('scroll', updatePosition, { passive: true });
     window.addEventListener('resize', updatePosition, { passive: true });
+    document.addEventListener('fullscreenchange', updatePosition);
     updatePosition();
 
     chipBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (justDragged || isDragging) return;
       popover.classList.toggle('hidden');
+      updatePopoverPlacement();
     });
 
     popover.querySelector('.turbograb-close').addEventListener('click', (e) => {
@@ -330,59 +530,69 @@
       });
     });
 
-    popover.querySelector('.turbograb-copy-btn').addEventListener('click', (e) => {
-      e.stopPropagation();
-      const targetUrl = chipWrapper.dataset.currentUrl || streamUrl;
-      navigator.clipboard.writeText(targetUrl);
-      const btn = popover.querySelector('.turbograb-copy-btn');
-      btn.innerText = 'Copied!';
-      setTimeout(() => { btn.innerText = 'Copy Link'; }, 2000);
-    });
-
-    popover.querySelector('.turbograb-send-btn').addEventListener('click', (e) => {
-      e.stopPropagation();
-      const sendBtn = popover.querySelector('.turbograb-send-btn');
-      sendBtn.innerText = 'Downloading...';
-      const targetUrl = chipWrapper.dataset.currentUrl || streamUrl;
-      const checkedRadio = popover.querySelector('input[name="turbograb-q"]:checked');
-      const selectedQuality = checkedRadio ? checkedRadio.value : '1080p';
-
-      safeSendMessage({
-        type: 'START_DOWNLOAD',
-        payload: {
-          url: targetUrl,
-          pageUrl: window.location.href,
-          title: document.title || 'Video Stream',
-          format: `${format} (${selectedQuality.toUpperCase()})`,
-          quality: selectedQuality,
-          isStream: true
+    const copyBtn = popover.querySelector('.turbograb-copy-btn');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const targetUrl = isYouTubeHost()
+          ? window.location.href
+          : (chipWrapper.dataset.currentUrl || streamUrl);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(targetUrl).catch(() => {});
         }
-      }, (res) => {
-        if (res && res.success) {
-          sendBtn.innerText = 'Dispatched to App!';
-          sendBtn.style.backgroundColor = '#10B981';
-          setTimeout(() => {
-            popover.classList.add('hidden');
-            sendBtn.innerText = 'Download to Desktop';
-            sendBtn.style.backgroundColor = '';
-          }, 1500);
-        } else if (res && res.needsRefresh) {
-          sendBtn.innerText = 'Please Refresh Tab';
-          sendBtn.style.backgroundColor = '#F59E0B';
-          setTimeout(() => {
-            sendBtn.innerText = 'Download to Desktop';
-            sendBtn.style.backgroundColor = '';
-          }, 3000);
-        } else {
-          sendBtn.innerText = 'App Offline';
-          sendBtn.style.backgroundColor = '#EF4444';
-          setTimeout(() => {
-            sendBtn.innerText = 'Download to Desktop';
-            sendBtn.style.backgroundColor = '';
-          }, 2000);
-        }
+        copyBtn.textContent = 'Copied!';
+        setTimeout(() => { copyBtn.textContent = 'Copy Link'; }, 2000);
       });
-    });
+    }
+
+    const sendBtn = popover.querySelector('.turbograb-send-btn');
+    if (sendBtn) {
+      sendBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sendBtn.textContent = 'Downloading...';
+        const targetUrl = isYouTubeHost()
+          ? window.location.href
+          : (chipWrapper.dataset.currentUrl || streamUrl);
+        const checkedRadio = popover.querySelector('input[name="turbograb-q"]:checked');
+        const selectedQuality = checkedRadio ? checkedRadio.value : '1080p';
+
+        safeSendMessage({
+          type: 'START_DOWNLOAD',
+          payload: {
+            url: targetUrl,
+            pageUrl: window.location.href,
+            referrer: window.location.href,
+            filename: document.title || 'Video Stream',
+            quality: selectedQuality,
+            is_stream: true
+          }
+        }, (res) => {
+          if (res && res.success) {
+            sendBtn.textContent = 'Dispatched to App!';
+            sendBtn.style.backgroundColor = '#10B981';
+            setTimeout(() => {
+              popover.classList.add('hidden');
+              sendBtn.textContent = 'Download to Desktop';
+              sendBtn.style.backgroundColor = '';
+            }, 1500);
+          } else if (res && res.needsRefresh) {
+            sendBtn.textContent = 'Please Refresh Tab';
+            sendBtn.style.backgroundColor = '#F59E0B';
+            setTimeout(() => {
+              sendBtn.textContent = 'Download to Desktop';
+              sendBtn.style.backgroundColor = '';
+            }, 3000);
+          } else {
+            sendBtn.textContent = 'App Offline';
+            sendBtn.style.backgroundColor = '#EF4444';
+            setTimeout(() => {
+              sendBtn.textContent = 'Download to Desktop';
+              sendBtn.style.backgroundColor = '';
+            }, 2000);
+          }
+        });
+      });
+    }
 
     document.body.appendChild(chipWrapper);
     ACTIVE_CHIPS.set(mediaEl, chipWrapper);
@@ -405,7 +615,7 @@
       });
     });
 
-    if (window.location.hostname.includes('youtube.com') && (window.location.pathname.startsWith('/watch') || window.location.pathname.startsWith('/shorts/'))) {
+    if (isYouTubeVideoPage()) {
       const vid = document.querySelector('video');
       if (vid) {
         reportMedia(window.location.href, vid, 'YouTube Video');
@@ -423,8 +633,17 @@
     }
   }
 
+  let scanDebounceTimer = null;
+  function scheduleScanMediaPlayers() {
+    if (scanDebounceTimer) return;
+    scanDebounceTimer = setTimeout(() => {
+      scanDebounceTimer = null;
+      scanMediaPlayers();
+    }, 250);
+  }
+
   const observer = new MutationObserver(() => {
-    scanMediaPlayers();
+    scheduleScanMediaPlayers();
   });
 
   observer.observe(document.documentElement, {
@@ -448,13 +667,16 @@
     chrome.runtime.onMessage.addListener((request) => {
       if (request.type === 'NETWORK_MEDIA_DETECTED' && request.media) {
         const media = request.media;
+        if (isYouTubeHost() || (media.url && media.url.toLowerCase().includes('googlevideo.com/videoplayback'))) {
+          return;
+        }
         // Upgrade existing blob or page-URL chips with real stream URL
         document.querySelectorAll('.turbograb-chip-container').forEach(chip => {
           if (chip.dataset.currentUrl && (chip.dataset.currentUrl.startsWith('blob:') || chip.dataset.currentUrl === window.location.href)) {
             chip.dataset.currentUrl = media.url;
             const infoUrl = chip.querySelector('.turbograb-info-url');
             if (infoUrl) {
-              infoUrl.innerText = media.url;
+              infoUrl.textContent = media.url;
               infoUrl.title = media.url;
             }
           }

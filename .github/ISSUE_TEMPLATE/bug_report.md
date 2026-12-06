@@ -23,9 +23,9 @@ A clear and concise description of what you expected to happen.
 If applicable, add screenshots or console output from Electron DevTools (`Ctrl+Shift+I`).
 
 **Desktop Environment:**
- - OS: [e.g. Windows 11, macOS Sonoma, Ubuntu 22.04]
- - Browser (if browser integration issue): [e.g. Chrome 120, Brave, Edge]
- - TurboGrab Version: [e.g. 1.0.0]
+ - OS: [e.g. Windows 11, Windows 10]
+ - Browser (if browser integration issue): [e.g. Chrome, Edge, Firefox]
+ - TurboEXE Version: [e.g. 1.1.0]
 
 **Additional Context**
 Add any other context about the problem here (e.g. download URL scheme, server Range header support).

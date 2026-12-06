@@ -27,12 +27,14 @@ import {
   Calendar,
   ListPlus,
   Radio,
-  FileText
+  FileText,
+  RotateCcw
 } from 'lucide-react';
 
 interface DashboardViewProps {
   downloads: DownloadItem[];
   stats: EngineStats;
+  searchQuery?: string;
   onOpenNewDownload: (initialUrl?: string) => void;
   onOpenBatchDownload: () => void;
   onOpenMediaSniffer: () => void;
@@ -40,6 +42,7 @@ interface DashboardViewProps {
   onOpenScheduleModal: () => void;
   onPause: (id: string) => void;
   onResume: (id: string) => void;
+  onRetry: (id: string) => void;
   onCancel: (id: string, deleteFile?: boolean) => void;
   onOpenFolder: (filepath: string) => void;
   onOpenFile: (filepath: string) => void;
@@ -55,6 +58,7 @@ interface DashboardViewProps {
 export const DashboardView: React.FC<DashboardViewProps> = ({
   downloads,
   stats,
+  searchQuery = '',
   onOpenNewDownload,
   onOpenBatchDownload,
   onOpenMediaSniffer,
@@ -62,6 +66,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenScheduleModal,
   onPause,
   onResume,
+  onRetry,
   onCancel,
   onOpenFolder,
   onOpenFile,
@@ -85,25 +90,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const formatBytes = (bytes: number) => {
-    if (!bytes || bytes === 0) return '0 B';
+    if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
     const k = 1024;
     const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
     return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`;
   };
 
   const formatSpeed = (bps: number) => {
-    if (!bps || bps === 0) return '0 KB/s';
+    if (!Number.isFinite(bps) || bps <= 0) return '0 KB/s';
     const mbps = bps / (1024 * 1024);
     if (mbps < 1) return `${(bps / 1024).toFixed(1)} KB/s`;
     return `${mbps.toFixed(2)} MB/s`;
   };
 
   const formatETA = (sec: number) => {
-    if (!sec || sec <= 0 || !isFinite(sec)) return '--';
-    if (sec < 60) return `${sec}s`;
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
+    if (!Number.isFinite(sec) || sec <= 0) return '--';
+    const total = Math.round(sec);
+    if (total < 60) return `${total}s`;
+    const m = Math.floor(total / 60);
+    const s = total % 60;
     if (m < 60) return `${m}m ${s}s`;
     const h = Math.floor(m / 60);
     return `${h}h ${m % 60}m`;
@@ -114,8 +120,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const completedTasks = downloads.filter(d => d.status === 'completed');
   const totalDownloadedBytes = downloads.reduce((acc, d) => acc + (d.downloaded_bytes || 0), 0);
 
-  // Top 10 recent tasks for dashboard list
-  const recentTasks = [...downloads].sort((a, b) => b.created_at - a.created_at).slice(0, 10);
+  // Filter by searchQuery when provided; show top 10 recent tasks when unfiltered
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const matchingTasks = normalizedQuery
+    ? downloads.filter((d) =>
+        d.filename.toLowerCase().includes(normalizedQuery) ||
+        d.url.toLowerCase().includes(normalizedQuery) ||
+        (d.category && d.category.toLowerCase().includes(normalizedQuery)) ||
+        d.status.toLowerCase().includes(normalizedQuery)
+      )
+    : downloads;
+  const recentTasks = [...matchingTasks].sort((a, b) => b.created_at - a.created_at).slice(0, normalizedQuery ? 25 : 10);
 
   return (
     <div className={`flex-1 flex flex-col h-full overflow-y-auto px-8 py-6 ${
@@ -318,9 +333,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <div className="flex-1 flex flex-col min-h-0">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
-            <h2 className="text-base font-bold">Recent & Active Transfers</h2>
+            <h2 className="text-base font-bold">
+              {normalizedQuery ? `Search Results for "${searchQuery.trim()}"` : 'Recent & Active Transfers'}
+            </h2>
             <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-indigo-500/10 text-indigo-600">
-              {downloads.length}
+              {matchingTasks.length}
             </span>
           </div>
           <button
@@ -353,15 +370,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         ) : (
           <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
             {recentTasks.map((item) => {
-              const progressPct = item.total_bytes > 0
-                ? Math.min(100, Math.round((item.downloaded_bytes / item.total_bytes) * 100))
-                : (item.status === 'completed' ? 100 : 0);
-
               const isDownloading = item.status === 'downloading' || item.status === 'demuxing';
               const isPaused = item.status === 'paused';
               const isCompleted = item.status === 'completed';
               const isError = item.status === 'error';
               const isQueued = item.status === 'queued';
+
+              const rawPct = item.total_bytes > 0
+                ? (item.downloaded_bytes / item.total_bytes) * 100
+                : (isCompleted ? 100 : 0);
+              const progressPct = Number.isFinite(rawPct) ? Math.min(100, Math.max(0, Math.round(rawPct))) : 0;
+              const progressLabel = item.total_bytes > 0 || isCompleted ? `${progressPct}%` : '--';
 
               return (
                 <div
@@ -423,14 +442,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             />
                           </div>
                           <span className="font-mono text-xs font-semibold w-10 text-right">
-                            {progressPct}%
+                            {progressLabel}
                           </span>
                         </div>
 
                         <div className={`flex items-center gap-3 mt-1 text-[11px] font-mono ${
                           isDark ? 'text-gray-400' : 'text-gray-500'
                         }`}>
-                          <span>{formatBytes(item.downloaded_bytes)} / {formatBytes(item.total_bytes)}</span>
+                          <span>
+                            {formatBytes(item.downloaded_bytes)} / {item.total_bytes > 0 ? formatBytes(item.total_bytes) : (isCompleted ? formatBytes(item.downloaded_bytes) : 'Unknown')}
+                          </span>
                           {isDownloading && (
                             <>
                               <span>•</span>
@@ -440,6 +461,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             </>
                           )}
                         </div>
+
+                        {isError && (
+                          <div className={`mt-2 px-2.5 py-1.5 rounded-lg border text-[11px] flex items-center gap-1.5 ${
+                            isDark
+                              ? 'bg-red-950/40 border-red-900/60 text-red-300'
+                              : 'bg-red-50 border-red-200 text-red-700'
+                          }`}>
+                            <AlertCircle size={13} className="shrink-0" />
+                            <span className="truncate" title={item.error_message || 'Download failed'}>
+                              {item.error_message || 'Download failed due to a network or server error.'}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -454,7 +488,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <Pause size={16} />
                         </button>
                       )}
-                      {(isPaused || isError || isQueued) && (
+                      {isError && (
+                        <button
+                          onClick={() => onRetry(item.id)}
+                          className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-medium inline-flex items-center gap-1 transition-colors"
+                          title="Retry Download"
+                        >
+                          <RotateCcw size={13} />
+                          <span>Retry</span>
+                        </button>
+                      )}
+                      {(isPaused || isQueued) && (
                         <button
                           onClick={() => onResume(item.id)}
                           className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-emerald-600 transition-colors"

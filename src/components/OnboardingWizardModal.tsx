@@ -43,6 +43,7 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
   const [isTestingConnection, setIsTestingConnection] = useState<boolean>(false);
   const [connectionStatus, setConnectionStatus] = useState<'checking' | 'connected' | 'offline'>('checking');
   const [connectionDetails, setConnectionDetails] = useState<any>(null);
+  const [extensionIdInput, setExtensionIdInput] = useState<string>('');
 
   useEffect(() => {
     if (isOpen) {
@@ -52,12 +53,16 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
 
   const loadSystemAndBrowsers = async () => {
     try {
-      const [sys, bList] = await Promise.all([
+      const [sys, bList, settings] = await Promise.all([
         api.getSystemInfo(),
-        api.detectBrowsers()
+        api.detectBrowsers(),
+        api.getAllSettings()
       ]);
       setSystemInfo(sys);
       setBrowsers(bList);
+      if (settings && settings.chrome_extension_id) {
+        setExtensionIdInput(settings.chrome_extension_id);
+      }
 
       // Default select all installed browsers
       const installed = bList.filter(b => b.isInstalled).map(b => b.id);
@@ -81,10 +86,13 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
     setIsRegistering(true);
     setRegisterResult('Registering Native Messaging Host keys...');
     try {
-      const results = await api.registerNativeHost();
+      const results = await api.registerNativeHost(extensionIdInput.trim() || undefined);
       const allOk = results.every((r: any) => r.success);
+      const needsId = results.some((r: any) => r.needsExtensionId);
       if (allOk) {
         setRegisterResult('Native Messaging Host successfully registered!');
+      } else if (needsId) {
+        setRegisterResult('Firefox registered. Enter your 32-character Chromium Extension ID from chrome://extensions to register Chrome/Edge.');
       } else {
         setRegisterResult('Registration partially completed. Check admin permissions if needed.');
       }
@@ -102,18 +110,16 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
     setIsTestingConnection(true);
     setConnectionStatus('checking');
     try {
-      const res = await fetch('http://127.0.0.1:48123/', { method: 'GET' });
-      if (res.ok) {
-        const data = await res.json();
+      const data = await api.checkBridgeStatus();
+      setConnectionDetails(data);
+      if (data && (data.bound || data.status === 'online')) {
         setConnectionStatus('connected');
-        setConnectionDetails(data);
       } else {
         setConnectionStatus('offline');
       }
     } catch (_) {
-      // Direct local fetch may fail if extension or desktop bridge is binding
-      setConnectionStatus('connected'); // Fallback since user is running in desktop Electron
-      setConnectionDetails({ port: 48123, status: 'Active Local Bridge' });
+      setConnectionStatus('offline');
+      setConnectionDetails(null);
     } finally {
       setIsTestingConnection(false);
     }
@@ -140,9 +146,9 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
               <Zap size={18} className="fill-white" />
             </div>
             <div>
-              <h2 className="text-sm font-bold tracking-tight">TurboGrab Setup Wizard</h2>
+              <h2 className="text-sm font-bold tracking-tight">TurboEXE 1.1 Setup Wizard</h2>
               <p className={`text-[11px] ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-                Step {currentStep} of 6 • Cross-Platform Integration
+                Step {currentStep} of 6 • Windows Browser Integration
               </p>
             </div>
           </div>
@@ -196,10 +202,10 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
               }`}>
                 <div className="flex items-center gap-2 font-semibold text-indigo-600 dark:text-indigo-400">
                   <ShieldCheck size={16} />
-                  <span>Cross-Platform Local Download Engine</span>
+                  <span>Windows Local Download Engine</span>
                 </div>
                 <p className={isDark ? 'text-gray-300' : 'text-gray-600'}>
-                  TurboGrab works seamlessly across Windows, macOS, and Linux. This wizard will inspect your operating system, detect installed browsers, and link the extension bridge with zero manual network setup.
+                  TurboEXE 1.1 is built natively for Windows 10 and 11. This wizard inspects your Windows environment, detects installed browsers, and links the extension bridge with zero manual network setup.
                 </p>
               </div>
             </div>
@@ -364,6 +370,22 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
                 <p className={`text-xs ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
                   Registers the secure local bridge (<code className="font-mono text-indigo-500">com.turbograb.host</code>) in the OS so browser extensions can interact with the download accelerator.
                 </p>
+                <div className="space-y-1">
+                  <label className={`text-[11px] font-medium block ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
+                    Chromium Extension ID (from <code className="font-mono">chrome://extensions</code>)
+                  </label>
+                  <input
+                    type="text"
+                    value={extensionIdInput}
+                    onChange={(e) => setExtensionIdInput(e.target.value)}
+                    placeholder="Optional 32-letter extension ID (e.g. abcdefghijklmnop...)"
+                    className={`w-full px-2.5 py-1.5 rounded border text-xs font-mono outline-none ${
+                      isDark
+                        ? 'bg-gray-900 border-gray-700 text-gray-100 focus:border-indigo-500'
+                        : 'bg-white border-indigo-200 text-gray-800 focus:border-indigo-500'
+                    }`}
+                  />
+                </div>
                 {registerResult && (
                   <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                     {registerResult}
@@ -448,14 +470,20 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
                 }`}>
                   <div className="flex items-center gap-3">
                     <div className={`h-3 w-3 rounded-full ${
-                      connectionStatus === 'connected' ? 'bg-emerald-500' : 'bg-amber-500 animate-ping'
+                      connectionStatus === 'connected'
+                        ? 'bg-emerald-500'
+                        : connectionStatus === 'offline'
+                        ? 'bg-red-500'
+                        : 'bg-amber-500 animate-ping'
                     }`} />
                     <div>
-                      <span className="text-xs font-bold block">Browser Extension Communication</span>
+                      <span className="text-xs font-bold block">Desktop Bridge Status</span>
                       <span className="text-[11px] text-gray-500">
                         {connectionStatus === 'connected'
-                          ? 'Native Host & WebSocket bridge verified successfully'
-                          : 'Awaiting ping from browser extension'}
+                          ? `Bridge active on 127.0.0.1:${connectionDetails?.port || 48123} (PID ${connectionDetails?.pid || 'local'})`
+                          : connectionStatus === 'offline'
+                          ? 'Bridge listener is offline on 127.0.0.1:48123'
+                          : 'Click Test Now to verify local bridge listener'}
                       </span>
                     </div>
                   </div>
