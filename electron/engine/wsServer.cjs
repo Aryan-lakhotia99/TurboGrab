@@ -302,7 +302,13 @@ async function handleMessage(data) {
       };
     }
     try {
-      const probeResult = await downloadManager.probeMediaFormats(targetUrl);
+      const probeOpts = payload && typeof payload === 'object' ? {
+        cookies: typeof payload.cookies === 'string' ? payload.cookies : '',
+        referrer: typeof payload.referrer === 'string' ? payload.referrer : '',
+        userAgent: typeof payload.user_agent === 'string' ? payload.user_agent : '',
+        authorization: typeof payload.authorization === 'string' ? payload.authorization : ''
+      } : {};
+      const probeResult = await downloadManager.probeMediaFormats(targetUrl, probeOpts);
       return {
         version: 1,
         success: true,

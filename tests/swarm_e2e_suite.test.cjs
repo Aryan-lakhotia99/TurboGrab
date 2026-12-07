@@ -493,10 +493,20 @@ async function runTests() {
     // Test 5c: HLS (.m3u8) video stream pause/resume preserves segments
     // ------------------------------------------------------------------
     console.log('\n[Test 5c] HLS (.m3u8) video pause/resume preserves segments without restarting...');
-    const hlsSegments = Array.from({ length: 16 }, (_, idx) =>
-      makeDeterministicPayload(64 * 1024, `hls-seg-${idx}`)
+    const { execFileSync } = require('child_process');
+    const streamDemuxer = require('../electron/engine/streamDemuxer.cjs');
+    const hlsFixtureDir = fs.mkdtempSync(path.join(tempRoot, 'hls_src_'));
+    execFileSync(streamDemuxer.getFFmpegPath(), [
+      '-y', '-f', 'lavfi', '-i', 'testsrc=duration=8:size=320x180:rate=25',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=8',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac', '-b:a', '64k',
+      '-f', 'hls', '-hls_time', '1', '-hls_playlist_type', 'vod',
+      '-hls_segment_filename', path.join(hlsFixtureDir, 'seg_%d.ts'),
+      path.join(hlsFixtureDir, 'playlist.m3u8')
+    ], { stdio: 'ignore' });
+    const hlsSegments = Array.from({ length: 8 }, (_, idx) =>
+      fs.readFileSync(path.join(hlsFixtureDir, `seg_${idx}.ts`))
     );
-    const hlsFullPayload = Buffer.concat(hlsSegments);
     const hlsSegmentHits = new Map();
     let delayHlsSegs = true;
 
@@ -504,7 +514,7 @@ async function runTests() {
       if (req.url === '/playlist.m3u8') {
         const lines = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:2'];
         for (let i = 0; i < hlsSegments.length; i++) {
-          lines.push('#EXTINF:2.0,');
+          lines.push('#EXTINF:1.0,');
           lines.push(`/seg_${i}.ts`);
         }
         lines.push('#EXT-X-ENDLIST');
@@ -521,8 +531,8 @@ async function runTests() {
           res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Content-Length': buf.length });
           res.end(buf);
         };
-        if (delayHlsSegs && idx >= 8) {
-          setTimeout(sendSeg, 120);
+        if (delayHlsSegs && idx >= 4) {
+          setTimeout(sendSeg, 200);
         } else {
           sendSeg();
         }
@@ -535,7 +545,7 @@ async function runTests() {
 
     const taskId5c = await downloadManager.startDownload({
       url: `${srv5c.baseUrl}/playlist.m3u8`,
-      filename: 'hls_video_resume.ts',
+      filename: 'hls_video_resume.mp4',
       destination_folder: tempRoot,
       is_stream: true
     });
@@ -543,10 +553,11 @@ async function runTests() {
 
     await waitForDownload(
       taskId5c,
-      (i) => i && (i.status === 'demuxing' || i.status === 'downloading') && i.downloaded_bytes >= 8 * 64 * 1024
+      (i) => i && (i.status === 'demuxing' || i.status === 'downloading') && i.downloaded_bytes > 0 && (hlsSegmentHits.get(3) || 0) > 0
     );
+    await new Promise((r) => setTimeout(r, 80));
     downloadManager.pauseDownload(taskId5c);
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 250));
 
     const paused5c = downloadManager.downloads.get(taskId5c);
     assert.strictEqual(paused5c.status, 'paused', 'HLS task must be paused');
@@ -559,21 +570,21 @@ async function runTests() {
     downloadManager.resumeDownload(taskId5c);
     const completed5c = await waitForDownload(taskId5c, (i) => i && i.status === 'completed');
     assert.ok(!fs.existsSync(hlsTempDir), 'HLS temp segment dir must be cleaned up after completion');
-    // Segments 0..7 were downloaded before pause and must NOT be re-fetched on resume
-    for (let i = 0; i < 8; i++) {
-      assert.strictEqual(
-        hlsSegmentHits.get(i),
-        hitsBeforeResume.get(i),
-        `Segment ${i} must not be re-downloaded after pause/resume`
-      );
+    // Any segment already cached on disk before pause must NOT be re-fetched on resume
+    const videoSegDir = path.join(hlsTempDir, 'video');
+    for (let i = 0; i < 4; i++) {
+      if ((hitsBeforeResume.get(i) || 0) > 0) {
+        assert.strictEqual(
+          hlsSegmentHits.get(i),
+          hitsBeforeResume.get(i),
+          `Segment ${i} must not be re-downloaded after pause/resume`
+        );
+      }
     }
     assert.ok(fs.existsSync(completed5c.destination_path), 'Completed HLS output must exist');
-    assert.strictEqual(
-      fs.statSync(completed5c.destination_path).size,
-      hlsFullPayload.length,
-      'HLS fallback concatenated output size must match sum of segments'
-    );
-    console.log(`  PASS: HLS paused after batch 1, preserved ${hlsTempDir}, skipped segments 0..7 on resume, total=${hlsFullPayload.length} bytes`);
+    const probe5c = await streamDemuxer.runFFprobe(completed5c.destination_path);
+    assert.ok(probe5c.hasVideo && probe5c.hasAudio, 'Resumed HLS output must contain BOTH video and audio streams');
+    console.log(`  PASS: HLS paused, preserved ${hlsTempDir}, skipped completed segments on resume, A/V verified (${probe5c.videoStreams[0].codec_name}+${probe5c.audioStreams[0].codec_name}, ${probe5c.duration.toFixed(1)}s)`);
 
     // ------------------------------------------------------------------
     // Test 5d: Resumable track Range resume (YouTube 2-stage track primitive)

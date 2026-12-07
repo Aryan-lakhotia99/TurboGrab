@@ -59,25 +59,39 @@
     return 'Media Stream';
   }
 
+  function scoreHlsUrlPriority(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return 0;
+    const lower = rawUrl.toLowerCase();
+    if (!lower.includes('.m3u8')) return 1;
+    let score = 10;
+    if (/(master|manifest|playlist|index\.m3u8)/i.test(lower)) score += 10;
+    if (/(^|[\/_\-.])(audio|aud|sound|aac|mp3|subtitle|subtitles|caption|vtt)([\/_\-.?]|$)/i.test(lower)) score -= 8;
+    return score;
+  }
+
   function findSniffedStreamUrl() {
+    const candidates = [];
     // 1. Check window.performance resource timings
     if (window.performance && typeof window.performance.getEntriesByType === 'function') {
       const entries = window.performance.getEntriesByType('resource');
-      for (let i = entries.length - 1; i >= 0; i--) {
+      for (let i = 0; i < entries.length; i++) {
         const name = entries[i].name || '';
         const lower = name.toLowerCase();
         if (lower.includes('.m3u8') || lower.includes('.mpd') || lower.includes('.mp4')) {
-          return name;
+          candidates.push(name);
         }
       }
     }
     // 2. Check SNIFFED_URLS
     for (const u of SNIFFED_URLS) {
       if (u && !u.startsWith('blob:') && u !== window.location.href && (u.includes('.m3u8') || u.includes('.mpd') || u.includes('.mp4') || u.includes('/stream') || u.includes('/hls'))) {
-        return u;
+        candidates.push(u);
       }
     }
-    return null;
+    if (candidates.length === 0) return null;
+    // Prefer master HLS playlists over child audio/media playlists instead of blindly picking the last URL
+    candidates.sort((a, b) => scoreHlsUrlPriority(b) - scoreHlsUrlPriority(a));
+    return candidates[0];
   }
 
   function isYouTubeHost() {
@@ -207,12 +221,29 @@
         : (resolution || 'Detecting...');
     }
 
-    safeSendMessage({ type: 'PROBE_FORMATS', url: targetUrl }, (res) => {
+    safeSendMessage({ type: 'PROBE_FORMATS', url: targetUrl, referrer: window.location.href }, (res) => {
       if (!res || !res.success || chipWrapper.dataset.currentUrl !== targetUrl) {
         if (qualityEl && fallback.maxHeight > 0 && chipWrapper.dataset.currentUrl === targetUrl) {
           qualityEl.textContent = `Max: ${fallback.maxQualityLabel} (${fallback.maxHeight}p)`;
         }
         return;
+      }
+
+      if (res.isAudioOnly && mediaEl && mediaEl.videoHeight > 0) {
+        // Probed URL turned out to be audio-only while player shows video; check for a master .m3u8 candidate
+        const betterUrl = Array.from(SNIFFED_URLS)
+          .filter((u) => u && u !== targetUrl && u.toLowerCase().includes('.m3u8'))
+          .sort((a, b) => scoreHlsUrlPriority(b) - scoreHlsUrlPriority(a))[0];
+        if (betterUrl && scoreHlsUrlPriority(betterUrl) > scoreHlsUrlPriority(targetUrl)) {
+          chipWrapper.dataset.currentUrl = betterUrl;
+          const infoUrl = popover ? popover.querySelector('.turbograb-info-url') : null;
+          if (infoUrl) {
+            infoUrl.textContent = betterUrl;
+            infoUrl.title = betterUrl;
+          }
+          refreshChipQualities(chipWrapper, mediaEl, betterUrl, format, resolution, isProtected);
+          return;
+        }
       }
 
       if (Array.isArray(res.formats) && res.formats.length > 0) {
@@ -221,9 +252,11 @@
           badgeEl.textContent = res.maxQualityLabel;
         }
         if (qualityEl) {
-          qualityEl.textContent = res.maxHeight > 0
-            ? `Max: ${res.maxQualityLabel} (${res.maxHeight}p)`
-            : (res.maxQualityLabel || resolution || 'Available');
+          qualityEl.textContent = res.isAudioOnly
+            ? 'Audio Track Only'
+            : res.maxHeight > 0
+              ? `Max: ${res.maxQualityLabel} (${res.maxHeight}p)`
+              : (res.maxQualityLabel || resolution || 'Available');
         }
       } else if (qualityEl) {
         qualityEl.textContent = resolution || 'Source Quality';
@@ -670,15 +703,24 @@
         if (isYouTubeHost() || (media.url && media.url.toLowerCase().includes('googlevideo.com/videoplayback'))) {
           return;
         }
-        // Upgrade existing blob or page-URL chips with real stream URL
+        // Upgrade blob/page-URL chips or lower-priority sub-playlist chips with master stream URLs,
+        // without ever overwriting a master .m3u8 with an audio-only child .m3u8
         document.querySelectorAll('.turbograb-chip-container').forEach(chip => {
-          if (chip.dataset.currentUrl && (chip.dataset.currentUrl.startsWith('blob:') || chip.dataset.currentUrl === window.location.href)) {
+          const cur = chip.dataset.currentUrl || '';
+          const shouldUpgrade =
+            !cur ||
+            cur.startsWith('blob:') ||
+            cur === window.location.href ||
+            (media.url.toLowerCase().includes('.m3u8') && scoreHlsUrlPriority(media.url) > scoreHlsUrlPriority(cur));
+          if (shouldUpgrade && cur !== media.url) {
             chip.dataset.currentUrl = media.url;
             const infoUrl = chip.querySelector('.turbograb-info-url');
             if (infoUrl) {
               infoUrl.textContent = media.url;
               infoUrl.title = media.url;
             }
+            const videoNode = document.querySelector('video');
+            refreshChipQualities(chip, videoNode, media.url, media.format || detectFormat(media.url), media.resolution || '', false);
           }
         });
         const videoEl = document.querySelector('video') || document.querySelector('iframe') || document.body;

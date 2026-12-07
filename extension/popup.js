@@ -215,10 +215,12 @@ document.addEventListener('DOMContentLoaded', () => {
         populateStreamPills(s.formats);
       } else {
         populateStreamPills(null);
-        if (s.url && (s.url.includes('youtube.com') || s.url.includes('youtu.be'))) {
-          chrome.runtime.sendMessage({ type: 'PROBE_FORMATS', url: s.url, tabId: s.tabId }, (probeRes) => {
+        const lowerStreamUrl = (s.url || '').toLowerCase();
+        if (lowerStreamUrl.includes('youtube.com') || lowerStreamUrl.includes('youtu.be') || lowerStreamUrl.includes('.m3u8')) {
+          chrome.runtime.sendMessage({ type: 'PROBE_FORMATS', url: s.url, referrer: s.pageUrl || '', tabId: s.tabId }, (probeRes) => {
             if (!chrome.runtime.lastError && probeRes && probeRes.success && Array.isArray(probeRes.formats) && probeRes.formats.length > 0) {
               if (probeRes.title) nameSpan.textContent = probeRes.title;
+              if (probeRes.isAudioOnly) formatSpan.textContent = 'Audio Only (.m3u8)';
               if (probeRes.maxQualityLabel) resSpan.textContent = `Max: ${probeRes.maxQualityLabel}`;
               populateStreamPills(probeRes.formats);
             }

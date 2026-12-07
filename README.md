@@ -45,9 +45,9 @@ TurboEXE 1.1 is a fast, modern, 100% local **IDM alternative for Windows** built
 
 | Package | Version | Size | SHA-256 Checksum | Download |
 |---|---|---|---|---|
-| **Windows x64 Installer** | `v1.1.0` | `120.62 MB` | `54C5CEC47E5305BCE983A83B51B999B7E81362EDF162EDB3942FD413E5CCBA7B` | [Download `.exe`](https://github.com/Aryan-lakhotia99/TurboGrab/releases/download/v1.1.0/TurboEXE.Setup.1.1.0.exe) |
-| **Microsoft Edge Extension** | `v1.1.0` | `24.94 KB` | `88059367B40A0AB23902F454A4747C4B771EFBC91F32FB48A6149FCFEAEEF222` | [`Downloads/TurboEXE-Edge-Extension-v1.1.0.zip`](./Downloads/TurboEXE-Edge-Extension-v1.1.0.zip) |
-| **Firefox Add-on (AMO)** | `v1.1.0` | `24.99 KB` | `B3FE48B6678BADB594E92FB17A3110AFED031CB4E1E3EB0DA34F493191CFC476` | [`Downloads/TurboEXE-Firefox-Addon-v1.1.0.zip`](./Downloads/TurboEXE-Firefox-Addon-v1.1.0.zip) |
+| **Windows x64 Installer** | `v1.1.0` | `120.63 MB` | `075D3C3B6F9421759E76C1FE1021538234900104BA4F14A9BD65217AC162832D` | [Download `.exe`](https://github.com/Aryan-lakhotia99/TurboGrab/releases/download/v1.1.0/TurboEXE.Setup.1.1.0.exe) |
+| **Microsoft Edge Extension** | `v1.1.0` | `25.87 KB` | `541B648FDC4E77CDD108270A459030A2263375408E1B3BF85E008CC4EBC59949` | [`Downloads/TurboEXE-Edge-Extension-v1.1.0.zip`](./Downloads/TurboEXE-Edge-Extension-v1.1.0.zip) |
+| **Firefox Add-on (AMO)** | `v1.1.0` | `25.92 KB` | `BBA11E03748D92881818EF24DFE01BA25CC7BE039123B56F08015F196493073E` | [`Downloads/TurboEXE-Firefox-Addon-v1.1.0.zip`](./Downloads/TurboEXE-Firefox-Addon-v1.1.0.zip) |
 
 > **Windows SmartScreen Note:** Because this open-source build is currently unsigned, Windows SmartScreen may display *"Windows protected your PC"*. Click **More info → Run anyway** to proceed, and optionally verify the SHA-256 checksum in PowerShell:
 > ```powershell

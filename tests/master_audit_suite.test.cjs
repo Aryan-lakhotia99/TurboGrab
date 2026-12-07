@@ -335,8 +335,18 @@ async function runAuditTests() {
     // 5. HLS Relative/Root-Relative/Query Parsing & Abort Without Fallback Concat
     // ------------------------------------------------------------------
     console.log('\n[5] HLS variant resolution, relative URLs, and abort cleanup...');
-    const hlsSegA = makePayload(32 * 1024, 'hls-rel-a');
-    const hlsSegB = makePayload(32 * 1024, 'hls-rel-b');
+    const { execFileSync } = require('child_process');
+    const hlsFixDir = fs.mkdtempSync(path.join(tempRoot, 'hls5_'));
+    execFileSync(streamDemuxer.getFFmpegPath(), [
+      '-y', '-f', 'lavfi', '-i', 'testsrc=duration=2:size=640x360:rate=25',
+      '-f', 'lavfi', '-i', 'sine=frequency=520:duration=2',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac', '-b:a', '64k',
+      '-f', 'hls', '-hls_time', '1', '-hls_playlist_type', 'vod',
+      '-hls_segment_filename', path.join(hlsFixDir, 's_%d.ts'),
+      path.join(hlsFixDir, 'prog.m3u8')
+    ], { stdio: 'ignore' });
+    const hlsSegA = fs.readFileSync(path.join(hlsFixDir, 's_0.ts'));
+    const hlsSegB = fs.readFileSync(path.join(hlsFixDir, 's_1.ts'));
     const srv4 = await startServer((req, res) => {
       if (req.url === '/master/index.m3u8') {
         res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
@@ -353,21 +363,21 @@ async function runAuditTests() {
         res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' });
         res.end([
           '#EXTM3U',
-          '#EXTINF:2.0,',
+          '#EXTINF:1.0,',
           'seg1.ts?token=abc',
-          '#EXTINF:2.0,',
+          '#EXTINF:1.0,',
           '/abs/seg2.ts?token=xyz',
           '#EXT-X-ENDLIST'
         ].join('\n'));
         return;
       }
       if (req.url === '/hd/seg1.ts?token=abc') {
-        res.writeHead(200, { 'Content-Length': hlsSegA.length });
+        res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Content-Length': hlsSegA.length });
         res.end(hlsSegA);
         return;
       }
       if (req.url === '/abs/seg2.ts?token=xyz') {
-        res.writeHead(200, { 'Content-Length': hlsSegB.length });
+        res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Content-Length': hlsSegB.length });
         res.end(hlsSegB);
         return;
       }
@@ -386,7 +396,7 @@ async function runAuditTests() {
       `${srv4.baseUrl}/abs/seg2.ts?token=xyz`
     ], 'Relative, root-relative, and query URLs must resolve accurately');
 
-    const hlsOut = path.join(tempRoot, 'hls_parsed.ts');
+    const hlsOut = path.join(tempRoot, 'hls_parsed.mp4');
     await streamDemuxer.downloadAndMuxHls(
       `${srv4.baseUrl}/master/index.m3u8`,
       hlsOut,
@@ -394,8 +404,9 @@ async function runAuditTests() {
       null,
       () => false
     );
-    assert.ok(fs.existsSync(hlsOut) && fs.statSync(hlsOut).size === hlsSegA.length + hlsSegB.length);
-    console.log('  PASS: HLS master High->Low probing, URL resolution, and demux verified');
+    const probeHlsOut = await streamDemuxer.runFFprobe(hlsOut);
+    assert.ok(probeHlsOut.hasVideo && probeHlsOut.hasAudio, 'Muxed HLS output must contain both video and audio');
+    console.log('  PASS: HLS master High->Low probing, URL resolution, and A/V demux verified');
 
     // ------------------------------------------------------------------
     // 6. Scheduler (queued + paused + stop_time + action_on_complete)

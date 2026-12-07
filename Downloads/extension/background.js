@@ -651,6 +651,16 @@ if (chrome.contextMenus && chrome.contextMenus.onClicked) {
   });
 }
 
+function scoreHlsUrlPriority(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return 0;
+  const lower = rawUrl.toLowerCase();
+  if (!lower.includes('.m3u8')) return 1;
+  let score = 10;
+  if (/(master|manifest|playlist|index\.m3u8)/i.test(lower)) score += 10;
+  if (/(^|[\/_\-.])(audio|aud|sound|aac|mp3|subtitle|subtitles|caption|vtt)([\/_\-.?]|$)/i.test(lower)) score -= 8;
+  return score;
+}
+
 // Universal Network-Layer Video & Media Sniffer
 if (chrome.webRequest && chrome.webRequest.onHeadersReceived) {
   try {
@@ -740,8 +750,9 @@ if (chrome.webRequest && chrome.webRequest.onHeadersReceived) {
           };
           // Reserve entry synchronously before chrome.tabs.get resolves to avoid duplicates
           list.push(mediaObj);
+          list.sort((a, b) => scoreHlsUrlPriority(b.url) - scoreHlsUrlPriority(a.url));
           if (list.length > MAX_STREAMS_PER_TAB) {
-            list.shift();
+            list.pop();
           }
 
           chrome.tabs.get(tabId, (tab) => {
@@ -935,11 +946,17 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         sendResponse({ success: false, error: 'Invalid URL' });
         return;
       }
+      const cookieHeader = await getCookiesHeader(targetUrl);
       const probeMsg = {
         version: 1,
         command: 'probe_formats',
         requestId: generateRequestId(),
-        payload: { url: targetUrl }
+        payload: {
+          url: targetUrl,
+          cookies: cookieHeader,
+          referrer: request.referrer || (sender.tab && sender.tab.url) || '',
+          user_agent: navigator.userAgent
+        }
       };
       const result = await sendToDesktopAsync(probeMsg, 15000);
       if (result.ok && result.response && result.response.payload) {
@@ -953,9 +970,19 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
               item.formats = probeData.formats || [];
               item.maxHeight = probeData.maxHeight || 0;
               item.maxQualityLabel = probeData.maxQualityLabel || '';
+              item.isAudioOnly = Boolean(probeData.isAudioOnly);
+              item.isMaster = Boolean(probeData.isMaster);
+              if (probeData.isAudioOnly) {
+                item.format = 'Audio Only (.m3u8)';
+              }
               if (probeData.title) item.title = probeData.title;
             }
           }
+          list.sort((a, b) => {
+            const audioPenaltyA = a.isAudioOnly ? -20 : (a.isMaster ? 20 : 0);
+            const audioPenaltyB = b.isAudioOnly ? -20 : (b.isMaster ? 20 : 0);
+            return (scoreHlsUrlPriority(b.url) + audioPenaltyB) - (scoreHlsUrlPriority(a.url) + audioPenaltyA);
+          });
           await persistTabStreams();
         }
         sendResponse({ success: true, ...probeData });

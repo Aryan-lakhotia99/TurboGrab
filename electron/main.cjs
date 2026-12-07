@@ -559,8 +559,8 @@ app.whenReady().then(async () => {
     };
   });
 
-  ipcMain.handle('probe-media', async (_, url) => {
-    return await downloadManager.probeMediaFormats(url);
+  ipcMain.handle('probe-media', async (_, url, opts) => {
+    return await downloadManager.probeMediaFormats(url, opts && typeof opts === 'object' ? opts : {});
   });
 
   ipcMain.handle('open-folder', async (_, filepath) => {

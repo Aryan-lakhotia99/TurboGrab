@@ -622,11 +622,12 @@ class DownloadManager {
     };
   }
 
-  async probeMediaFormats(rawUrl) {
+  async probeMediaFormats(rawUrl, options = {}) {
     const url = typeof rawUrl === 'string' ? rawUrl.trim() : '';
     if (!url) throw new Error('Missing URL');
 
-    const cached = this.formatProbeCache.get(url);
+    const hasCustomAuth = Boolean(options && (options.cookies || options.authorization || options.referrer));
+    const cached = !hasCustomAuth ? this.formatProbeCache.get(url) : null;
     if (cached && Date.now() - cached.ts < 120000) {
       return cached.data;
     }
@@ -695,36 +696,70 @@ class DownloadManager {
         }
       }
     } else if (url.toLowerCase().includes('.m3u8')) {
-      const hlsInfo = await streamDemuxer.probeHlsVariants(url);
-      const byHeight = new Map();
-      for (const v of hlsInfo.variants) {
-        if (v.height > 0 && !byHeight.has(v.height)) {
-          byHeight.set(v.height, v);
+      const hlsInfo = await streamDemuxer.probeHlsVariants(url, options);
+      if (!hlsInfo.hasVideo && hlsInfo.hasAudio) {
+        result = {
+          success: true,
+          isYouTube: false,
+          isHls: true,
+          isMaster: Boolean(hlsInfo.isMaster),
+          hasVideo: false,
+          hasAudio: true,
+          isAudioOnly: true,
+          hasSeparateAudio: Boolean(hlsInfo.hasSeparateAudio),
+          title: '',
+          maxHeight: 0,
+          maxQualityLabel: 'AUDIO',
+          formats: [
+            { value: 'audio', height: 0, badge: 'M4A', label: 'Audio Track Only (.m4a)', tierClass: 'q-audio', isAudio: true }
+          ]
+        };
+      } else {
+        const byHeight = new Map();
+        for (const v of hlsInfo.variants) {
+          if (v.height > 0 && !byHeight.has(v.height)) {
+            byHeight.set(v.height, v);
+          }
         }
+        const sortedHeights = Array.from(byHeight.values()).sort((a, b) => b.height - a.height);
+        const formats = sortedHeights.map((v) =>
+          this.formatQualityEntry(v.height, { bandwidth: v.bandwidth })
+        );
+        if (formats.length === 0) {
+          formats.push({
+            value: 'best',
+            height: 0,
+            badge: 'HLS',
+            label: `Best Available HLS (${hlsInfo.segmentCount || 'Master'} segments)`,
+            tierClass: 'q-hd',
+            isAudio: false
+          });
+        }
+        if (hlsInfo.hasAudio) {
+          formats.push({
+            value: 'audio',
+            height: 0,
+            badge: 'M4A',
+            label: 'Audio Track Only (.m4a)',
+            tierClass: 'q-audio',
+            isAudio: true
+          });
+        }
+        result = {
+          success: true,
+          isYouTube: false,
+          isHls: true,
+          isMaster: Boolean(hlsInfo.isMaster),
+          hasVideo: Boolean(hlsInfo.hasVideo),
+          hasAudio: Boolean(hlsInfo.hasAudio),
+          isAudioOnly: false,
+          hasSeparateAudio: Boolean(hlsInfo.hasSeparateAudio),
+          title: '',
+          maxHeight: sortedHeights.length > 0 ? sortedHeights[0].height : 0,
+          maxQualityLabel: sortedHeights.length > 0 ? formats[0].badge : 'HLS',
+          formats
+        };
       }
-      const sortedHeights = Array.from(byHeight.values()).sort((a, b) => b.height - a.height);
-      const formats = sortedHeights.map((v) =>
-        this.formatQualityEntry(v.height, { bandwidth: v.bandwidth })
-      );
-      if (formats.length === 0) {
-        formats.push({
-          value: 'best',
-          height: 0,
-          badge: 'HLS',
-          label: `Best Available HLS (${hlsInfo.segmentCount || 'Master'} segments)`,
-          tierClass: 'q-hd',
-          isAudio: false
-        });
-      }
-      result = {
-        success: true,
-        isYouTube: false,
-        isHls: true,
-        title: '',
-        maxHeight: sortedHeights.length > 0 ? sortedHeights[0].height : 0,
-        maxQualityLabel: sortedHeights.length > 0 ? formats[0].badge : 'HLS',
-        formats
-      };
     } else if (url.toLowerCase().includes('.mpd')) {
       result = {
         success: true,
@@ -959,12 +994,21 @@ class DownloadManager {
       } catch (_) {}
     }
 
-    const defaultFallback = (is_stream || isYouTubeUrl(url)) ? `video_${Date.now()}.mp4` : `download_${Date.now()}`;
+    const wantsAudioHls = String(quality || '').toLowerCase() === 'audio' && !isYouTubeUrl(url);
+    const defaultFallback = wantsAudioHls
+      ? `audio_${Date.now()}.m4a`
+      : (is_stream || isYouTubeUrl(url))
+        ? `video_${Date.now()}.mp4`
+        : `download_${Date.now()}`;
     filename = sanitizeFilename(filename || defaultFallback, defaultFallback);
 
     const ext = path.extname(filename);
-    if (!ext && (is_stream || isYouTubeUrl(url))) {
+    if (!ext && wantsAudioHls) {
+      filename += '.m4a';
+    } else if (!ext && (is_stream || isYouTubeUrl(url))) {
       filename += '.mp4';
+    } else if (wantsAudioHls && ext.toLowerCase() === '.mp4') {
+      filename = `${path.basename(filename, ext)}.m4a`;
     }
 
     const explicitFolder = destination_folder || (destination_path ? path.dirname(destination_path) : null);
@@ -1098,8 +1142,14 @@ class DownloadManager {
     }
 
     // 2. HLS (.m3u8) or DASH (.mpd) playlist stream
-    if (url.includes('.m3u8') || url.includes('.mpd')) {
-      item.status = 'demuxing';
+    if (url.toLowerCase().includes('.m3u8') || url.toLowerCase().includes('.mpd')) {
+      const destExt = path.extname(item.destination_path || '').toLowerCase();
+      const audioOnlyRequest =
+        String(item.quality || '').toLowerCase() === 'audio' ||
+        destExt === '.m4a' ||
+        destExt === '.mp3' ||
+        destExt === '.aac';
+      item.status = 'downloading';
       try {
         await streamDemuxer.downloadAndMuxHls(
           url,
@@ -1110,16 +1160,22 @@ class DownloadManager {
             userAgent: user_agent,
             authorization,
             quality: item.quality,
+            audioOnly: audioOnlyRequest,
             taskId: item.id,
             isPaused: () => item.status === 'paused'
           },
           (p) => {
             if (item.status === 'paused' || item.status === 'cancelled') return;
+            if (p.phase === 'muxing' && item.status !== 'demuxing') {
+              item.status = 'demuxing';
+            } else if (p.phase !== 'muxing' && item.status === 'demuxing') {
+              item.status = 'downloading';
+            }
             item.downloaded_bytes = p.downloadedBytes;
-            item.total_bytes = p.totalBytes;
+            item.total_bytes = p.totalBytes > 0 ? p.totalBytes : 0;
             item.speed_bps = p.speedBps;
             item.eta_seconds = p.etaSeconds;
-            const pct = Math.min(1, Math.max(0, p.totalBytes > 0 ? p.downloadedBytes / p.totalBytes : (p.progressPct / 100)));
+            const pct = Math.min(1, Math.max(0, p.totalBytes > 0 ? p.downloadedBytes / p.totalBytes : ((p.progressPct || 0) / 100)));
             const completedCount = Math.floor(pct * item.segments.length);
             item.segments.forEach((seg, idx) => {
               seg.is_completed = idx < completedCount;
