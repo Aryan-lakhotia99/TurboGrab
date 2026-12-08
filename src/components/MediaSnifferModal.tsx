@@ -1,6 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { X, Film, Check, Sparkles, Music, Video, RefreshCw, AlertCircle } from 'lucide-react';
-import { api } from '../services/api';
+import { Check, Music, Video, RefreshCw, AlertCircle } from 'lucide-react';
+import { api } from '@/services/api';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
 
 interface MediaSnifferModalProps {
   isOpen: boolean;
@@ -27,7 +38,6 @@ export const MediaSnifferModal: React.FC<MediaSnifferModalProps> = ({
   isOpen,
   onClose,
   onStartStreamDownload,
-  isDark = false,
 }) => {
   const [streamUrl, setStreamUrl] = useState('');
   const [qualities, setQualities] = useState<ProbedQualityOption[]>(DEFAULT_FALLBACK_QUALITIES);
@@ -56,7 +66,7 @@ export const MediaSnifferModal: React.FC<MediaSnifferModalProps> = ({
     if (!target) return;
     setProbeError(null);
     setIsProbing(true);
-    setDemuxStatus('Probing stream metadata and available qualities...');
+    setDemuxStatus('Probing stream manifest and available variants...');
     try {
       const res = await api.probeMedia(target);
       if (!res || !res.success) {
@@ -74,13 +84,13 @@ export const MediaSnifferModal: React.FC<MediaSnifferModalProps> = ({
         setSelectedQuality(res.formats[0].value);
         setDemuxStatus(
           res.maxQualityLabel
-            ? `Verified available qualities (max ${res.maxQualityLabel}). Select quality (High → Low) below.`
-            : 'Stream verified. Ready for download.'
+            ? `Verified streams up to ${res.maxQualityLabel}. Select a target variant below.`
+            : 'Stream verified. Ready to mux.'
         );
       } else {
         setQualities(DEFAULT_FALLBACK_QUALITIES);
         setSelectedQuality('best');
-        setDemuxStatus('No multi-bitrate variants advertised; Best Available stream mode selected.');
+        setDemuxStatus('Single stream playlist detected.');
       }
     } catch (err) {
       setProbeError(err instanceof Error ? err.message : 'Failed to probe media URL');
@@ -100,183 +110,120 @@ export const MediaSnifferModal: React.FC<MediaSnifferModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-      <div className={`w-full max-w-xl rounded-card border shadow-genesis-modal overflow-hidden animate-in fade-in zoom-in-95 duration-150 ${
-        isDark ? 'bg-gray-900 border-gray-800 text-gray-100' : 'bg-white border-genesis-border text-genesis-text-primary'
-      }`}>
-        {/* Header */}
-        <div className={`flex items-center justify-between px-6 py-4 border-b ${
-          isDark ? 'border-gray-800 bg-gray-950' : 'border-genesis-border bg-genesis-background'
-        }`}>
-          <div className="flex items-center gap-2.5">
-            <div className={`h-8 w-8 rounded-btn border flex items-center justify-center text-genesis-primary ${
-              isDark ? 'bg-indigo-950/60 border-indigo-800' : 'bg-indigo-50 border-indigo-200'
-            }`}>
-              <Film className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className={`font-display font-bold text-base ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`}>
-                HLS / DASH & Video Stream Demuxer
-              </h2>
-              <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
-                Probe genuine available resolutions (High → Low) and mux via FFmpeg.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className={`p-1 rounded-btn transition-all ${
-              isDark ? 'text-gray-400 hover:text-gray-200 hover:bg-gray-800' : 'text-genesis-text-secondary hover:text-genesis-text-primary hover:bg-genesis-muted'
-            }`}
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>HLS / DASH Stream Demuxer</DialogTitle>
+          <DialogDescription>
+            Probe manifest variants (High → Low) and mux audio/video via FFmpeg.
+          </DialogDescription>
+        </DialogHeader>
 
-        {/* Body */}
-        <div className="p-6 space-y-5">
-          {/* Stream URL Input */}
+        <div className="space-y-4">
           <div className="space-y-1.5">
-            <label className={`text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
-              Stream Manifest or Video URL
+            <label className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+              Manifest or Video URL
             </label>
             <div className="flex gap-2">
-              <input
+              <Input
                 type="url"
                 value={streamUrl}
                 onChange={(e) => setStreamUrl(e.target.value)}
-                placeholder="https://example.com/live/master.m3u8 or YouTube URL"
-                className={`flex-1 px-3 py-2 text-xs font-mono rounded-btn border outline-none transition-all ${
-                  isDark
-                    ? 'border-gray-700 bg-gray-950 text-gray-100 focus:border-genesis-primary'
-                    : 'border-genesis-border bg-genesis-background focus:bg-white focus:border-genesis-primary'
-                }`}
+                placeholder="https://example.com/live/master.m3u8"
+                className="font-mono flex-1"
               />
-              <button
+              <Button
                 type="button"
+                variant="outline"
                 onClick={handleProbe}
                 disabled={isProbing || !streamUrl.trim()}
-                className={`px-3 py-2 text-xs font-medium rounded-btn border transition-all flex items-center gap-1.5 disabled:opacity-50 ${
-                  isDark ? 'border-gray-700 bg-gray-800 hover:bg-gray-700 text-gray-100' : 'border-genesis-border hover:bg-genesis-muted'
-                }`}
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${isProbing ? 'animate-spin' : ''}`} />
                 <span>{isProbing ? 'Probing...' : 'Probe'}</span>
-              </button>
+              </Button>
             </div>
           </div>
 
           {probeError && (
-            <div className={`p-3 rounded-panel border text-xs flex items-start gap-2 ${
-              isDark ? 'bg-red-950/50 border-red-900 text-red-200' : 'bg-red-50 border-red-200 text-red-700'
-            }`}>
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div className="p-2.5 rounded-md border border-red-500/30 bg-red-500/10 text-red-400 text-xs flex items-start gap-2">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
               <span>{probeError}</span>
             </div>
           )}
 
-          {/* Quality Selector */}
           <div className="space-y-2">
-            <label className={`text-xs font-semibold uppercase tracking-wider flex items-center justify-between ${
-              isDark ? 'text-gray-400' : 'text-genesis-text-secondary'
-            }`}>
-              <span>Available Stream Qualities (High → Low)</span>
-              <span className="font-normal font-mono text-[11px] text-genesis-primary">
-                {probedTitle ? probedTitle.slice(0, 32) : 'Adaptive'}
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                Available Qualities
               </span>
-            </label>
-            <div className="grid grid-cols-2 gap-2.5 max-h-56 overflow-y-auto pr-1">
+              {probedTitle && (
+                <span className="font-mono text-[11px] text-primary truncate max-w-[220px]">
+                  {probedTitle}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 max-h-52 overflow-y-auto pr-1">
               {qualities.map((q) => {
                 const isSelected = selectedQuality === q.value;
                 return (
                   <div
                     key={q.value}
                     onClick={() => setSelectedQuality(q.value)}
-                    className={`p-3 rounded-panel border cursor-pointer transition-all flex items-start justify-between select-none ${
+                    className={`p-2.5 rounded-md border cursor-pointer transition-colors flex items-start justify-between select-none ${
                       isSelected
-                        ? isDark
-                          ? 'border-genesis-primary bg-indigo-950/40 shadow-sm'
-                          : 'border-genesis-primary bg-indigo-50/40 shadow-sm'
-                        : isDark
-                        ? 'border-gray-800 bg-gray-950 hover:border-gray-700'
-                        : 'border-genesis-border bg-white hover:border-gray-300'
+                        ? 'border-primary bg-primary/10'
+                        : 'border-border bg-background hover:bg-muted/50'
                     }`}
                   >
-                    <div className="space-y-0.5 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className={isSelected ? 'text-genesis-primary' : isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}>
-                          {q.isAudio ? <Music className="h-4 w-4" /> : <Video className="h-4 w-4" />}
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className={isSelected ? 'text-primary' : 'text-muted-foreground'}>
+                          {q.isAudio ? <Music className="h-3.5 w-3.5" /> : <Video className="h-3.5 w-3.5" />}
                         </span>
-                        <span className={`font-semibold text-xs truncate ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`}>
+                        <span className="font-medium text-xs truncate text-foreground">
                           {q.label}
                         </span>
                       </div>
-                      <div className={`flex items-center gap-2 text-[11px] font-mono pl-6 ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
-                        <span>{q.badge}</span>
+                      <div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums text-muted-foreground pl-5">
+                        <Badge variant="secondary" className="text-[9px] px-1 py-0 h-4">
+                          {q.badge}
+                        </Badge>
                         {q.bandwidth ? (
-                          <>
-                            <span>•</span>
-                            <span>{(q.bandwidth / 1000000).toFixed(1)} Mbps</span>
-                          </>
+                          <span>{(q.bandwidth / 1000000).toFixed(1)} Mbps</span>
                         ) : null}
                       </div>
                     </div>
-                    {isSelected && (
-                      <span className="h-4 w-4 rounded-full bg-genesis-primary text-white flex items-center justify-center text-[10px] shrink-0">
-                        <Check className="h-3 w-3 stroke-[3]" />
-                      </span>
-                    )}
+                    {isSelected && <Check className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" />}
                   </div>
                 );
               })}
             </div>
           </div>
 
-          {/* Real-time Demux Status Indicator */}
-          <div className={`p-3 rounded-panel border space-y-1.5 font-mono text-xs ${
-            isDark ? 'bg-gray-950 border-gray-800' : 'bg-genesis-muted border-genesis-border'
-          }`}>
-            <div className={`flex items-center justify-between text-[11px] font-semibold ${
-              isDark ? 'text-gray-300' : 'text-genesis-text-secondary'
-            }`}>
-              <span className="flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-genesis-primary" />
-                FFmpeg Demuxer Pipeline
-              </span>
-              <span className="text-genesis-primary font-bold">{isProbing ? 'PROBING' : 'READY'}</span>
-            </div>
-            <p className={`text-[11px] leading-relaxed ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
-              {demuxStatus || 'Click Probe to verify available formats before downloading, or start directly with Best Available quality.'}
-            </p>
+          <div className="p-2.5 rounded-md border border-border bg-background flex items-center justify-between gap-2 text-[11px] font-mono text-muted-foreground">
+            <span className="truncate">
+              {demuxStatus || 'Probe a manifest URL or start immediately with Best quality.'}
+            </span>
+            <Badge variant={isProbing ? 'default' : 'secondary'} className="shrink-0">
+              {isProbing ? 'PROBING' : 'READY'}
+            </Badge>
           </div>
         </div>
 
-        {/* Footer with Single Primary Action */}
-        <div className={`flex items-center justify-end gap-3 px-6 py-4 border-t ${
-          isDark ? 'border-gray-800 bg-gray-950' : 'border-genesis-border bg-genesis-background'
-        }`}>
-          <button
-            type="button"
-            onClick={onClose}
-            className={`px-4 py-2 text-xs font-medium rounded-btn border transition-all ${
-              isDark
-                ? 'border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700'
-                : 'border-genesis-border bg-white text-genesis-text-secondary hover:text-genesis-text-primary hover:bg-genesis-muted'
-            }`}
-          >
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             onClick={handleStart}
             disabled={!streamUrl.trim() || isProbing}
-            className="px-5 py-2 text-xs font-medium text-white bg-genesis-primary hover:bg-genesis-primary-hover rounded-btn shadow-sm hover:shadow-genesis-hover transition-all hover:-translate-y-[2px] disabled:opacity-50"
           >
             Start Accelerated Demux
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 };

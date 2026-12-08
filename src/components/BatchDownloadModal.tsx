@@ -1,5 +1,14 @@
 import React, { useState } from 'react';
-import { X, Layers, Upload, Download, Check } from 'lucide-react';
+import { Upload, Download } from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
 
 interface BatchDownloadModalProps {
   isOpen: boolean;
@@ -12,10 +21,8 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
   isOpen,
   onClose,
   onStartBatch,
-  isDark = false,
 }) => {
   const [urlsText, setUrlsText] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('All');
 
   if (!isOpen) return null;
 
@@ -26,130 +33,73 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
       reader.onload = (event) => {
         const content = event.target?.result as string;
         if (content) {
-          setUrlsText(prev => prev ? `${prev}\n${content.trim()}` : content.trim());
+          setUrlsText((prev) => (prev ? `${prev}\n${content.trim()}` : content.trim()));
         }
       };
       reader.readAsText(file);
     }
   };
 
+  const validLines = urlsText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('http://') || l.startsWith('https://'));
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const lines = urlsText
-      .split('\n')
-      .map(l => l.trim())
-      .filter(l => l.startsWith('http://') || l.startsWith('https://'));
-
-    if (lines.length === 0) return;
-
-    const items = lines.map(url => ({
-      url,
-      category: selectedCategory !== 'All' ? selectedCategory : undefined
-    }));
-
-    onStartBatch(items);
+    if (validLines.length === 0) return;
+    onStartBatch(validLines.map((url) => ({ url })));
     setUrlsText('');
     onClose();
   };
 
-  const parsedCount = urlsText
-    .split('\n')
-    .map(l => l.trim())
-    .filter(l => l.startsWith('http://') || l.startsWith('https://')).length;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-      <div className={`w-full max-w-xl rounded-card border shadow-genesis-modal overflow-hidden animate-in fade-in zoom-in-95 duration-150 ${
-        isDark ? 'bg-gray-900 border-gray-800 text-gray-100' : 'bg-white border-genesis-border text-genesis-text-primary'
-      }`}>
-        {/* Header */}
-        <div className={`flex items-center justify-between px-6 py-4 border-b ${
-          isDark ? 'border-gray-800 bg-gray-950' : 'border-genesis-border bg-genesis-background'
-        }`}>
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-btn bg-genesis-primary flex items-center justify-center text-white">
-              <Layers className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className={`font-display font-bold text-base ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`}>
-                Batch URL Downloader
-              </h2>
-              <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
-                Queue multiple file transfers or import URLs from a text file.
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className={`p-1 rounded-btn transition-all ${
-              isDark ? 'text-gray-400 hover:text-gray-200 hover:bg-gray-800' : 'text-genesis-text-secondary hover:text-genesis-text-primary hover:bg-genesis-muted'
-            }`}
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Batch URL Import</DialogTitle>
+          <DialogDescription>
+            Paste one HTTP/HTTPS URL per line or import from a .txt file.
+          </DialogDescription>
+        </DialogHeader>
 
-        {/* Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-3.5">
           <div className="space-y-1.5">
-            <div className="flex justify-between items-center">
-              <label className={`text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
-                Download URLs (One per line)
+            <div className="flex items-center justify-between">
+              <label className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                URL List
               </label>
-              <label className="cursor-pointer text-xs text-genesis-primary hover:underline flex items-center gap-1 font-medium">
+              <label className="cursor-pointer inline-flex items-center gap-1 text-[11px] text-primary hover:underline">
                 <Upload className="h-3 w-3" />
-                <span>Import .TXT File</span>
-                <input
-                  type="file"
-                  accept=".txt"
-                  className="hidden"
-                  onChange={handleFileUpload}
-                />
+                <span>Import .txt</span>
+                <input type="file" accept=".txt" className="hidden" onChange={handleFileUpload} />
               </label>
             </div>
             <textarea
               required
-              rows={6}
+              rows={7}
               value={urlsText}
               onChange={(e) => setUrlsText(e.target.value)}
-              placeholder="https://example.com/file1.zip&#10;https://example.com/file2.mp4&#10;https://example.com/file3.iso"
-              className={`w-full p-3 text-xs font-mono rounded-btn border outline-none transition-all resize-none ${
-                isDark
-                  ? 'border-gray-700 bg-gray-950 text-gray-100 focus:border-genesis-primary'
-                  : 'border-genesis-border bg-genesis-background focus:bg-white focus:border-genesis-primary'
-              }`}
+              placeholder={'https://example.com/file1.zip\nhttps://example.com/file2.iso'}
+              className="w-full p-2.5 text-xs font-mono rounded-md border border-input bg-background text-foreground outline-none focus-visible:border-ring resize-none"
             />
           </div>
 
-          <div className="flex items-center justify-between pt-2">
-            <span className={`text-xs font-mono ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
-              Detected valid URLs: <strong className="text-genesis-primary">{parsedCount}</strong>
-            </span>
+          <div className="text-[11px] font-mono tabular-nums text-muted-foreground">
+            Valid URLs detected: <span className="text-primary font-semibold">{validLines.length}</span>
           </div>
 
-          <div className={`flex items-center justify-end gap-3 pt-4 border-t ${isDark ? 'border-gray-800' : 'border-genesis-border'}`}>
-            <button
-              type="button"
-              onClick={onClose}
-              className={`px-4 py-2 text-xs font-medium rounded-btn border transition-all ${
-                isDark
-                  ? 'border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700'
-                  : 'border-genesis-border bg-white text-genesis-text-secondary hover:text-genesis-text-primary hover:bg-genesis-muted'
-              }`}
-            >
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
               Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={parsedCount === 0}
-              className="px-5 py-2 text-xs font-medium text-white bg-genesis-primary hover:bg-genesis-primary-hover rounded-btn shadow-sm hover:shadow-genesis-hover transition-all disabled:opacity-50 flex items-center gap-1.5"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Queue {parsedCount} Downloads</span>
-            </button>
-          </div>
+            </Button>
+            <Button type="submit" disabled={validLines.length === 0}>
+              <Download className="h-3.5 w-3.5 stroke-[1.5]" />
+              <span>Queue {validLines.length} Downloads</span>
+            </Button>
+          </DialogFooter>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 };

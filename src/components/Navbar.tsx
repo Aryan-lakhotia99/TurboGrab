@@ -1,27 +1,44 @@
 import React from 'react';
 import {
-  Zap,
-  Activity,
-  DownloadCloud,
-  Gauge,
+  Search,
   Plus,
+  Pause,
+  Play,
+  Trash2,
+  Gauge,
+  MoreHorizontal,
   Layers,
   Calendar,
-  Search,
+  Radio,
   Minimize2,
-  Maximize2
+  Maximize2,
 } from 'lucide-react';
-import { EngineStats } from '../types';
+import { EngineStats } from '@/types';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
 interface NavbarProps {
   stats: EngineStats;
   searchQuery: string;
+  searchInputRef?: React.RefObject<HTMLInputElement>;
   onSearchChange: (q: string) => void;
   onOpenNewDownload: () => void;
   onOpenBatchDownload: () => void;
   onOpenScheduleModal: () => void;
   onOpenSpeedLimiter: () => void;
   onOpenMediaSniffer: () => void;
+  onBulkPause: () => void;
+  onBulkResume: () => void;
+  onBulkClearCompleted: () => void;
   isMiniMode: boolean;
   onToggleMiniMode: () => void;
   isDark?: boolean;
@@ -30,144 +47,163 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   stats,
   searchQuery,
+  searchInputRef,
   onSearchChange,
   onOpenNewDownload,
   onOpenBatchDownload,
   onOpenScheduleModal,
   onOpenSpeedLimiter,
   onOpenMediaSniffer,
+  onBulkPause,
+  onBulkResume,
+  onBulkClearCompleted,
   isMiniMode,
   onToggleMiniMode,
-  isDark = false,
 }) => {
-  const formatSpeed = (bps: number) => {
-    if (bps === 0) return '0.0 MB/s';
-    const mbps = bps / (1024 * 1024);
-    if (mbps < 1) {
-      return `${(bps / 1024).toFixed(1)} KB/s`;
-    }
-    return `${mbps.toFixed(1)} MB/s`;
-  };
-
   return (
-    <header className={`sticky top-0 z-40 h-[56px] w-full min-w-0 backdrop-blur-md border-b flex items-center justify-between gap-3 px-4 sm:px-5 select-none transition-all ${
-      isDark ? 'bg-gray-900/90 border-gray-800 text-gray-100' : 'bg-white/90 border-genesis-border text-genesis-text-primary'
-    }`}>
-      {/* Search Input across active/all downloads */}
-      <div className="flex items-center min-w-[140px] max-w-[220px] flex-1">
-        <div className="relative w-full">
-          <Search className={`h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`} />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search downloads..."
-            className={`w-full pl-7 pr-2.5 py-1.5 text-xs rounded-btn border outline-none transition-all ${
-              isDark
-                ? 'bg-gray-800/80 border-gray-700 text-gray-100 focus:border-indigo-500 placeholder:text-gray-500'
-                : 'bg-genesis-background border-genesis-border text-genesis-text-primary focus:bg-white focus:border-genesis-primary'
-            }`}
-          />
-        </div>
+    <header className="sticky top-0 z-30 h-12 w-full border-b border-border bg-card px-4 flex items-center justify-between gap-3 select-none shrink-0">
+      {/* Instant Search */}
+      <div className="relative flex items-center flex-1 min-w-[110px] max-w-xs">
+        <Search className="h-3.5 w-3.5 stroke-[1.5] text-muted-foreground absolute left-2.5 pointer-events-none" />
+        <Input
+          ref={searchInputRef}
+          type="text"
+          value={searchQuery}
+          onChange={(e) => onSearchChange(e.target.value)}
+          placeholder="Search downloads..."
+          className="h-8 pl-8 pr-3 lg:pr-14 bg-background border-border text-xs"
+        />
+        <kbd className="pointer-events-none absolute right-2 hidden lg:inline-flex items-center rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+          Ctrl+F
+        </kbd>
       </div>
 
-      {/* Global Speed & Metric telemetry */}
-      <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
-        {/* Instant Speed Counter */}
-        <div className={`flex items-center gap-2 px-2.5 py-1 rounded-btn border flex-shrink-0 ${
-          isDark ? 'bg-gray-800/80 border-gray-700' : 'bg-genesis-background border-genesis-border'
-        }`}>
-          <span className="relative flex h-2 w-2 flex-shrink-0">
-            {stats.global_speed_bps > 0 ? (
-              <>
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-genesis-primary opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-genesis-primary"></span>
-              </>
-            ) : (
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-gray-400"></span>
-            )}
-          </span>
-          <div className="flex flex-col">
-            <span className={`text-[8.5px] uppercase font-bold tracking-wider leading-none ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
-              Aggregated Speed
-            </span>
-            <span className={`font-mono font-bold text-xs leading-tight ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`}>
-              {formatSpeed(stats.global_speed_bps)}
-            </span>
-          </div>
-        </div>
+      {/* Global Queue Actions + Primary CTA */}
+      <div className="flex items-center gap-1.5 shrink-0">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Pause All"
+              onClick={onBulkPause}
+              className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <Pause className="h-3.5 w-3.5 stroke-[1.5]" />
+              <span className="hidden md:inline">Pause All</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Pause all active transfers</TooltipContent>
+        </Tooltip>
 
-        {/* Speed limiter badge button */}
-        <button
-          onClick={onOpenSpeedLimiter}
-          className={`flex items-center gap-1.5 px-2 py-1.5 rounded-btn text-xs font-medium border transition-all whitespace-nowrap flex-shrink-0 ${
-            isDark ? 'border-gray-700 hover:bg-gray-800 text-gray-300' : 'border-genesis-border hover:bg-genesis-muted text-genesis-text-secondary'
-          }`}
-          title="Configure Bandwidth Throttle"
-        >
-          <Gauge className="h-3.5 w-3.5 flex-shrink-0" />
-          <span className="font-mono text-[11px]">
-            {stats.speed_limit_bps > 0
-              ? `${(stats.speed_limit_bps / (1024 * 1024)).toFixed(0)} MB/s Cap`
-              : 'Unlimited'}
-          </span>
-        </button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Resume All"
+              onClick={onBulkResume}
+              className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <Play className="h-3.5 w-3.5 stroke-[1.5]" />
+              <span className="hidden md:inline">Resume All</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Resume paused and queued transfers</TooltipContent>
+        </Tooltip>
 
-        {/* Media Sniffer Quick Launcher */}
-        <button
-          onClick={onOpenMediaSniffer}
-          className={`flex items-center gap-1.5 px-2 py-1.5 rounded-btn text-xs font-medium border transition-all whitespace-nowrap flex-shrink-0 ${
-            isDark ? 'border-gray-700 hover:bg-gray-800 text-gray-300' : 'border-genesis-border hover:bg-genesis-muted text-genesis-text-secondary'
-          }`}
-          title="Sniff Stream or Media URL"
-        >
-          <DownloadCloud className="h-3.5 w-3.5 flex-shrink-0" />
-          <span>Stream Sniffer</span>
-        </button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Clear Completed"
+              onClick={onBulkClearCompleted}
+              className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <Trash2 className="h-3.5 w-3.5 stroke-[1.5]" />
+              <span className="hidden lg:inline">Clear Completed</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Remove completed rows from queue</TooltipContent>
+        </Tooltip>
 
-        {/* Batch URLs Button */}
-        <button
-          onClick={onOpenBatchDownload}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-btn text-xs font-medium border transition-all whitespace-nowrap flex-shrink-0 ${
-            isDark ? 'border-gray-700 hover:bg-gray-800 text-gray-300' : 'border-genesis-border hover:bg-genesis-muted'
-          }`}
-          title="Add Multiple URLs at Once"
-        >
-          <Layers className="h-3.5 w-3.5 text-genesis-primary flex-shrink-0" />
-          <span>Batch URLs</span>
-        </button>
+        <div className="h-4 w-px bg-border mx-0.5" />
 
-        {/* Schedule Button */}
-        <button
-          onClick={onOpenScheduleModal}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-btn text-xs font-medium border transition-all whitespace-nowrap flex-shrink-0 ${
-            isDark ? 'border-gray-700 hover:bg-gray-800 text-gray-300' : 'border-genesis-border hover:bg-genesis-muted'
-          }`}
-          title="Schedule Download"
-        >
-          <Calendar className="h-3.5 w-3.5 text-genesis-primary flex-shrink-0" />
-          <span>Schedule</span>
-        </button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onOpenSpeedLimiter}
+              className="h-7 px-2 font-mono text-[11px] tabular-nums"
+            >
+              <Gauge className="h-3.5 w-3.5 stroke-[1.5] text-muted-foreground" />
+              <span>
+                {stats.speed_limit_bps > 0
+                  ? `${(stats.speed_limit_bps / (1024 * 1024)).toFixed(0)} MB/s`
+                  : 'Unlimited'}
+              </span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Configure bandwidth cap</TooltipContent>
+        </Tooltip>
 
-        {/* New Download Button */}
-        <button
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              title="More Tools"
+              aria-label="More Tools"
+            >
+              <MoreHorizontal className="h-3.5 w-3.5 stroke-[1.5]" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuItem onClick={onOpenMediaSniffer}>
+              <Radio className="h-3.5 w-3.5 stroke-[1.5]" />
+              <span>Stream Sniffer</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={onOpenBatchDownload}>
+              <Layers className="h-3.5 w-3.5 stroke-[1.5]" />
+              <span>Batch URLs</span>
+              <DropdownMenuShortcut>Ctrl+B</DropdownMenuShortcut>
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={onOpenScheduleModal}>
+              <Calendar className="h-3.5 w-3.5 stroke-[1.5]" />
+              <span>Schedule Task</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={onToggleMiniMode}>
+              {isMiniMode ? (
+                <Maximize2 className="h-3.5 w-3.5 stroke-[1.5]" />
+              ) : (
+                <Minimize2 className="h-3.5 w-3.5 stroke-[1.5]" />
+              )}
+              <span>{isMiniMode ? 'Restore Window' : 'Mini Floating Bar'}</span>
+              <DropdownMenuShortcut>Ctrl+M</DropdownMenuShortcut>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        <Button
+          type="button"
+          size="sm"
           onClick={onOpenNewDownload}
-          className="flex items-center gap-1.5 bg-genesis-primary hover:bg-genesis-primary-hover text-white px-3 py-1.5 rounded-btn font-medium text-xs shadow-sm transition-all whitespace-nowrap flex-shrink-0"
+          className="h-7 px-2.5 bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
         >
-          <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
-          <span>New Download</span>
-        </button>
-
-        {/* Mini Mode Toggle */}
-        <button
-          onClick={onToggleMiniMode}
-          className={`p-1.5 rounded-btn border transition-all flex-shrink-0 ${
-            isDark ? 'border-gray-700 hover:bg-gray-800 text-gray-400' : 'border-genesis-border hover:bg-genesis-muted text-genesis-text-secondary'
-          }`}
-          title={isMiniMode ? "Restore Full Window" : "Compact Mini Floating Window"}
-        >
-          {isMiniMode ? <Maximize2 className="h-3.5 w-3.5" /> : <Minimize2 className="h-3.5 w-3.5" />}
-        </button>
+          <Plus className="h-3.5 w-3.5 stroke-[2]" />
+          <span>Add URL</span>
+          <kbd className="ml-1 hidden lg:inline-flex items-center rounded bg-black/20 px-1 py-0.2 font-mono text-[9px] text-white/90">
+            Ctrl+N
+          </kbd>
+        </Button>
       </div>
     </header>
   );

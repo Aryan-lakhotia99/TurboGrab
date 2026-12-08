@@ -4,14 +4,17 @@ const os = require('os');
 const crypto = require('crypto');
 const { URL } = require('url');
 const { spawn } = require('child_process');
-const { Ytdl } = require('@distube/ytdl-core');
 const streamDemuxer = require('./streamDemuxer.cjs');
 const db = require('./db.cjs');
+const urlRouter = require('./urlRouter.cjs');
+const appPaths = require('./appPaths.cjs');
+const engineManager = require('./engineManager.cjs');
+const ytdlpWorker = require('./ytdlpWorker.cjs');
+const { tdlWorkerQueue, cleanupOrphanedTmpFiles } = require('./tdlWorker.cjs');
 
 // Node 22/24's built-in fetch (native undici) provides HTTP/1.1 & connection pooling
 // safely without cross-version Agent dispatcher teardown races.
 
-const ytdl = new Ytdl();
 const DOWNLOAD_DIR = path.join(os.homedir(), 'Downloads');
 if (!fs.existsSync(DOWNLOAD_DIR)) fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
 
@@ -37,23 +40,7 @@ function isValidHttpUrl(rawUrl) {
 }
 
 function isYouTubeUrl(rawUrl) {
-  if (!rawUrl || typeof rawUrl !== 'string') return false;
-  try {
-    const u = new URL(rawUrl);
-    const host = u.hostname.toLowerCase();
-    const isYtHost = host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com');
-    if (!isYtHost) return false;
-    if (host === 'youtu.be') return u.pathname.length > 1;
-    const p = u.pathname.toLowerCase();
-    return (
-      p.startsWith('/watch') ||
-      p.startsWith('/shorts/') ||
-      p.startsWith('/live/') ||
-      p.startsWith('/embed/')
-    );
-  } catch (_) {
-    return rawUrl.includes('youtube.com/watch') || rawUrl.includes('youtu.be/') || rawUrl.includes('youtube.com/shorts') || rawUrl.includes('youtube.com/live/');
-  }
+  return urlRouter.isYouTubeUrl(rawUrl);
 }
 
 function isGoogleVideoPlaybackUrl(rawUrl) {
@@ -287,7 +274,7 @@ function runFfmpegWithAbort(ffmpegPath, args, abortCtrl, cancelErrorMsg = 'Pause
     }
     let ffmpegStderr = '';
     let settled = false;
-    const proc = spawn(ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    const proc = spawn(ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
 
     const onAbort = () => {
       killProcWithEscalation(proc);
@@ -523,7 +510,17 @@ class DownloadManager {
   getActiveCount() {
     let count = 0;
     for (const d of this.downloads.values()) {
-      if (d.status === 'downloading' || d.status === 'demuxing') {
+      if ((d.status === 'downloading' || d.status === 'demuxing') && urlRouter.classifyUrl(d.url).engine !== 'tdl') {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  getActiveTelegramCount() {
+    let count = 0;
+    for (const d of this.downloads.values()) {
+      if ((d.status === 'downloading' || d.status === 'demuxing') && urlRouter.classifyUrl(d.url).engine === 'tdl') {
         count++;
       }
     }
@@ -577,69 +574,7 @@ class DownloadManager {
   }
 
   async probeFormatsViaYtDlp(url) {
-    const infoJson = await new Promise((resolve, reject) => {
-      const proc = spawn('yt-dlp', ['--dump-single-json', '--no-playlist', '--no-warnings', url], {
-        stdio: ['ignore', 'pipe', 'pipe']
-      });
-      let out = '';
-      let err = '';
-      const timer = setTimeout(() => {
-        try { proc.kill(); } catch (_) {}
-        reject(new Error('yt-dlp metadata probe timed out'));
-      }, 15000);
-      proc.stdout.on('data', c => { out += c.toString(); });
-      proc.stderr.on('data', c => { if (err.length < 2048) err += c.toString(); });
-      proc.on('error', (e) => { clearTimeout(timer); reject(e); });
-      proc.on('close', (code) => {
-        clearTimeout(timer);
-        if (code === 0 && out.trim()) {
-          try { resolve(JSON.parse(out)); } catch (parseErr) { reject(parseErr); }
-        } else {
-          reject(new Error(`yt-dlp metadata failed (${code}): ${err.trim()}`));
-        }
-      });
-    });
-
-    const title = infoJson.title || '';
-    const byHeight = new Map();
-    let hasAudio = false;
-    for (const f of (infoJson.formats || [])) {
-      if (f.acodec && f.acodec !== 'none') hasAudio = true;
-      const hasVideo = f.vcodec && f.vcodec !== 'none';
-      const h = Number(f.height) || 0;
-      if (!hasVideo || h <= 0) continue;
-      const existing = byHeight.get(h);
-      const sizeBytes = Number(f.filesize || f.filesize_approx || 0) || 0;
-      if (!existing || sizeBytes > (existing.sizeBytes || 0)) {
-        byHeight.set(h, { height: h, fps: Number(f.fps) || 0, sizeBytes });
-      }
-    }
-
-    const sortedHeights = Array.from(byHeight.values()).sort((a, b) => b.height - a.height);
-    const formats = sortedHeights.map((entry) => this.formatQualityEntry(entry.height, {
-      fps: entry.fps,
-      sizeBytes: entry.sizeBytes
-    }));
-    if (hasAudio) {
-      formats.push({
-        value: 'audio',
-        height: 0,
-        badge: 'MP3',
-        label: 'Audio Track Only (.mp3)',
-        tierClass: 'q-audio',
-        isAudio: true
-      });
-    }
-    const maxHeight = sortedHeights.length > 0 ? sortedHeights[0].height : 0;
-    const maxQualityLabel = formats.length > 0 && !formats[0].isAudio ? formats[0].badge : (hasAudio ? 'MP3' : '');
-    return {
-      success: true,
-      isYouTube: true,
-      title,
-      maxHeight,
-      maxQualityLabel,
-      formats
-    };
+    return await ytdlpWorker.probeFormatsViaYtDlp(url, engineManager, (h, opts) => this.formatQualityEntry(h, opts));
   }
 
   async probeMediaFormats(rawUrl, options = {}) {
@@ -654,67 +589,7 @@ class DownloadManager {
 
     let result = null;
     if (isYouTubeUrl(url)) {
-      try {
-        const info = await ytdl.getInfo(url);
-        const title = (info && info.videoDetails && info.videoDetails.title) || '';
-        const byHeight = new Map();
-        let hasAudio = false;
-
-        for (const f of (info.formats || [])) {
-          if (f.hasAudio) hasAudio = true;
-          if (!f.hasVideo) continue;
-          let h = Number(f.height) || 0;
-          if (!h && f.qualityLabel) {
-            const m = String(f.qualityLabel).match(/(\d{3,4})p/i);
-            if (m) h = parseInt(m[1], 10);
-          }
-          if (h <= 0) continue;
-
-          const sizeBytes = parseInt(f.contentLength || '0', 10) || 0;
-          const isMp4 = (f.mimeType || '').toLowerCase().includes('video/mp4') || f.container === 'mp4';
-          const prev = byHeight.get(h);
-          if (!prev || (!prev.isMp4 && isMp4) || (prev.isMp4 === isMp4 && sizeBytes > prev.sizeBytes)) {
-            byHeight.set(h, { height: h, fps: Number(f.fps) || 0, sizeBytes, isMp4 });
-          }
-        }
-
-        const sortedHeights = Array.from(byHeight.values()).sort((a, b) => b.height - a.height);
-        if (sortedHeights.length === 0) {
-          throw new Error('No video heights resolved via ytdl-core');
-        }
-
-        const formats = sortedHeights.map((entry) => this.formatQualityEntry(entry.height, {
-          fps: entry.fps,
-          sizeBytes: entry.sizeBytes
-        }));
-        if (hasAudio) {
-          formats.push({
-            value: 'audio',
-            height: 0,
-            badge: 'MP3',
-            label: 'Audio Track Only (.mp3)',
-            tierClass: 'q-audio',
-            isAudio: true
-          });
-        }
-
-        const maxHeight = sortedHeights[0].height;
-        const maxQualityLabel = formats[0].badge;
-        result = {
-          success: true,
-          isYouTube: true,
-          title,
-          maxHeight,
-          maxQualityLabel,
-          formats
-        };
-      } catch (ytdlErr) {
-        try {
-          result = await this.probeFormatsViaYtDlp(url);
-        } catch (_) {
-          throw ytdlErr;
-        }
-      }
+      result = await this.probeFormatsViaYtDlp(url);
     } else if (url.toLowerCase().includes('.m3u8')) {
       const hlsInfo = await streamDemuxer.probeHlsVariants(url, options);
       if (!hlsInfo.hasVideo && hlsInfo.hasAudio) {
@@ -822,7 +697,7 @@ class DownloadManager {
 
   getTaskStagingDir(id) {
     const safeId = sanitizeFilename(String(id || 'task'), 'task');
-    return path.join(os.homedir(), '.turbograb', 'staging', safeId);
+    return path.join(appPaths.getStagingDir(), safeId);
   }
 
   launchExecution(id, abortCtrl, waitPromise = null) {
@@ -870,15 +745,13 @@ class DownloadManager {
 
   processQueue() {
     const active = this.getActiveCount();
-    if (active >= this.maxConcurrent) return;
-
-    const availableSlots = this.maxConcurrent - active;
-    const queuedItems = Array.from(this.downloads.values())
-      .filter(d => d.status === 'queued' && !this.activeAborts.has(d.id))
+    const availableSlots = Math.max(0, this.maxConcurrent - active);
+    const queuedStandard = Array.from(this.downloads.values())
+      .filter(d => d.status === 'queued' && !this.activeAborts.has(d.id) && urlRouter.classifyUrl(d.url).engine !== 'tdl')
       .sort((a, b) => a.created_at - b.created_at);
 
-    for (let i = 0; i < Math.min(availableSlots, queuedItems.length); i++) {
-      const item = queuedItems[i];
+    for (let i = 0; i < Math.min(availableSlots, queuedStandard.length); i++) {
+      const item = queuedStandard[i];
       item.status = 'downloading';
       item.error_message = null;
       this.saveTask(item);
@@ -886,6 +759,23 @@ class DownloadManager {
       const abortCtrl = new AbortController();
       this.activeAborts.set(item.id, abortCtrl);
       this.launchExecution(item.id, abortCtrl, this.activePromises.get(item.id) || null);
+    }
+
+    // Dedicated isolated Telegram queue (maxConcurrent = 1 by default)
+    const activeTdl = this.getActiveTelegramCount();
+    if (activeTdl < tdlWorkerQueue.maxConcurrent) {
+      const nextTdl = Array.from(this.downloads.values())
+        .filter(d => d.status === 'queued' && !this.activeAborts.has(d.id) && urlRouter.classifyUrl(d.url).engine === 'tdl')
+        .sort((a, b) => a.created_at - b.created_at)[0];
+      if (nextTdl) {
+        nextTdl.status = 'downloading';
+        nextTdl.error_message = null;
+        this.saveTask(nextTdl);
+
+        const abortCtrl = new AbortController();
+        this.activeAborts.set(nextTdl.id, abortCtrl);
+        this.launchExecution(nextTdl.id, abortCtrl, this.activePromises.get(nextTdl.id) || null);
+      }
     }
   }
 
@@ -1043,8 +933,47 @@ class DownloadManager {
     if ((url.startsWith('blob:') || isGoogleVideoPlaybackUrl(url)) && referrer) {
       url = referrer;
     }
-    if (!isValidHttpUrl(url)) {
-      throw new Error('Invalid download URL: only valid http:// and https:// URLs without control characters are supported');
+    if (!urlRouter.isValidSupportedInput(url)) {
+      throw new Error('Invalid download URL: only valid http://, https://, Telegram links, or tdl export JSON paths without control characters are supported');
+    }
+
+    const route = urlRouter.classifyUrl(url);
+
+    if (route.engine === 'tdl') {
+      if (route.telegram && route.telegram.isInvite) {
+        throw new Error(urlRouter.INVITE_ERROR_MESSAGE);
+      }
+      if (!tdlWorkerQueue.hasStorageData()) {
+        throw new Error('TELEGRAM_AUTH_REQUIRED: Sign in to Telegram first to download Telegram media');
+      }
+      if (route.telegram && route.telegram.normalizedUrl && !route.isTelegramJson) {
+        url = route.telegram.normalizedUrl;
+      }
+    }
+
+    // YouTube playlist expansion into individual queued video tasks inside existing queue model
+    if (route.engine === 'ytdlp' && route.isPlaylist) {
+      const expanded = await ytdlpWorker.expandPlaylistViaYtDlp(url, engineManager);
+      if (expanded.entries.length === 0) {
+        throw new Error('No downloadable videos found in playlist');
+      }
+      const firstParams = {
+        ...params,
+        url: expanded.entries[0].url,
+        filename: expanded.entries[0].title ? `${sanitizeFilename(expanded.entries[0].title)}.mp4` : filename,
+        is_stream: true
+      };
+      const firstId = await this.startDownload(firstParams);
+      for (let i = 1; i < expanded.entries.length; i++) {
+        const entry = expanded.entries[i];
+        await this.startDownload({
+          ...params,
+          url: entry.url,
+          filename: entry.title ? `${sanitizeFilename(entry.title)}.mp4` : undefined,
+          is_stream: true
+        }).catch(() => {});
+      }
+      return firstId;
     }
 
     // Deduplication check: respect duplicate_detection setting
@@ -1085,26 +1014,46 @@ class DownloadManager {
         : `download_${Date.now()}`;
     filename = sanitizeFilename(filename || defaultFallback, defaultFallback);
 
+    const isYT = route.engine === 'ytdlp';
+    const isTdl = route.engine === 'tdl';
+
+    if (isTdl) {
+      // Strip synthetic _telegram tag if present and pick clean subfolder/category
+      filename = filename.replace(/_telegram$/i, '').trim() || `Telegram_${Date.now()}`;
+    }
+
     const ext = path.extname(filename);
     if (!ext && wantsAudioHls) {
       filename += '.m4a';
-    } else if (!ext && (is_stream || isYouTubeUrl(url))) {
+    } else if (!ext && !isTdl && (is_stream || isYouTubeUrl(url))) {
       filename += '.mp4';
     } else if (wantsAudioHls && ext.toLowerCase() === '.mp4') {
       filename = `${path.basename(filename, ext)}.m4a`;
     }
 
     const explicitFolder = destination_folder || (destination_path ? path.dirname(destination_path) : null);
-    const resolvedDest = this.resolveDestinationPath(filename, explicitFolder, destination_path || null, id);
+    let resolvedDest = this.resolveDestinationPath(filename, explicitFolder, destination_path || null, id);
+    if (isTdl) {
+      const tgFilter = (params.telegram_opts && params.telegram_opts.filter) || 'videos';
+      const catInfo = determineCategory(tgFilter === 'documents' ? 'file.pdf' : 'file.mp4');
+      resolvedDest.category = catInfo.category;
+      if (!explicitFolder && !destination_path) {
+        const isBatchChannel = !(route.telegram && route.telegram.isSinglePost);
+        const batchDir = isBatchChannel
+          ? path.join(catInfo.folder, sanitizeFilename(filename, 'Telegram'))
+          : catInfo.folder;
+        resolvedDest.destPath = path.join(batchDir, sanitizeFilename(filename, 'Telegram'));
+      }
+    }
 
-    const isYT = isYouTubeUrl(url);
     const isStream = is_stream || isYT || url.includes('.m3u8') || url.includes('.mpd');
 
     const settingMaxConns = getMaxConnectionsPerTaskSetting();
     const rawConns = Number(connections);
-    const numConns = Number.isFinite(rawConns) && rawConns >= 1 && rawConns <= 32
-      ? Math.round(rawConns)
-      : settingMaxConns;
+    // Strict Rule 4: Telegram jobs never share the aggressive multi-connection HTTP pool
+    const numConns = isTdl
+      ? 1
+      : (Number.isFinite(rawConns) && rawConns >= 1 && rawConns <= 32 ? Math.round(rawConns) : settingMaxConns);
     const effectiveMode = (mode === 'normal' || mode === 'high_speed' || mode === 'smart')
       ? mode
       : getDownloadModeSetting();
@@ -1119,7 +1068,9 @@ class DownloadManager {
       is_completed: false
     }));
 
-    const isActiveSlotAvailable = this.getActiveCount() < this.maxConcurrent;
+    const isActiveSlotAvailable = isTdl
+      ? this.getActiveTelegramCount() < tdlWorkerQueue.maxConcurrent
+      : this.getActiveCount() < this.maxConcurrent;
     const initialStatus = isActiveSlotAvailable ? 'downloading' : 'queued';
 
     const item = {
@@ -1139,6 +1090,7 @@ class DownloadManager {
       connections: numConns,
       mode: effectiveMode,
       quality: quality || '1080p',
+      telegram_opts: params.telegram_opts && typeof params.telegram_opts === 'object' ? { ...params.telegram_opts } : null,
       etag: null,
       last_modified: null,
       checksum_sha256: checksum_sha256 || null,
@@ -1216,10 +1168,29 @@ class DownloadManager {
     const item = this.downloads.get(id);
     if (!item || abortCtrl.signal.aborted || item.status === 'paused' || item.status === 'cancelled') return;
 
-    const { url, cookies, referrer, user_agent, authorization } = item;
+    let { url, cookies, referrer, user_agent, authorization } = item;
+    const route = urlRouter.classifyUrl(url);
 
-    // 1. YouTube video downloader using Ytdl + FFmpeg multiplexer
-    if (isYouTubeUrl(url)) {
+    if (route.engine === 'tdl') {
+      if (route.telegram && route.telegram.isInvite) {
+        throw new Error(urlRouter.INVITE_ERROR_MESSAGE);
+      }
+      if (!tdlWorkerQueue.hasStorageData()) {
+        throw new Error('TELEGRAM_AUTH_REQUIRED: Sign in to Telegram first to download Telegram media');
+      }
+      if (route.telegram && route.telegram.normalizedUrl && !route.isTelegramJson) {
+        url = route.telegram.normalizedUrl;
+      }
+    }
+
+    // 1. Telegram (tdl) isolated single-concurrency worker
+    if (route.engine === 'tdl') {
+      await this.downloadTelegramMedia(item, abortCtrl, route);
+      return;
+    }
+
+    // 2. YouTube downloader via managed yt-dlp + FFmpeg + JS runtime
+    if (route.engine === 'ytdlp') {
       await this.downloadYouTubeVideo(item, abortCtrl);
       return;
     }
@@ -1245,7 +1216,15 @@ class DownloadManager {
             quality: item.quality,
             audioOnly: audioOnlyRequest,
             taskId: item.id,
-            isPaused: () => item.status === 'paused'
+            isPaused: () => {
+              if (item.status === 'cancelled') return false;
+              if (item.status === 'paused') return true;
+              return Boolean(
+                abortCtrl.signal.aborted &&
+                abortCtrl.signal.reason &&
+                abortCtrl.signal.reason.message === 'Paused'
+              );
+            }
           },
           (p) => {
             if (item.status === 'paused' || item.status === 'cancelled') return;
@@ -1449,126 +1428,16 @@ class DownloadManager {
     return currentPos;
   }
 
-  async downloadWithYtDlp(url, dest, partPath, stagingDir, item, ffmpegPath, abortCtrl) {
-    const reqQuality = (item.quality || '').toLowerCase();
-    const isAudioOnly = reqQuality === 'audio' || reqQuality === 'mp3' || reqQuality === 'm4a';
-    let targetHeight = reqQuality.replace(/[^0-9]/g, '');
-    if (reqQuality.includes('4k') || reqQuality.includes('2160')) targetHeight = '2160';
-    else if (reqQuality.includes('2k') || reqQuality.includes('1440')) targetHeight = '1440';
-
-    if (!fs.existsSync(stagingDir)) fs.mkdirSync(stagingDir, { recursive: true });
-    const stagedTemplate = path.join(stagingDir, isAudioOnly ? 'ytdlp_audio.%(ext)s' : 'ytdlp_video.%(ext)s');
-
-    // Keep .part files and enable --continue so yt-dlp resumes across pauses
-    const args = ['--newline', '--no-playlist', '--continue'];
-    if (ffmpegPath && ffmpegPath !== 'ffmpeg') {
-      args.push('--ffmpeg-location', path.dirname(ffmpegPath));
-    }
-
-    if (isAudioOnly) {
-      args.push(
-        '-f', 'bestaudio/best',
-        '-x',
-        '--audio-format', 'mp3',
-        '--audio-quality', '2',
-        '-o', stagedTemplate
-      );
-    } else {
-      const formatSelector = targetHeight
-        ? `bestvideo[height<=${targetHeight}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=${targetHeight}]+bestaudio/best[height<=${targetHeight}]/best`
-        : 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best';
-      args.push(
-        '-f', formatSelector,
-        '--merge-output-format', 'mp4',
-        '-o', stagedTemplate
-      );
-    }
-    args.push(url);
-
-    await new Promise((resolve, reject) => {
-      const proc = spawn('yt-dlp', args, { stdio: ['ignore', 'pipe', 'pipe'] });
-      let stderrBuf = '';
-      let settled = false;
-
-      const onAbort = () => {
-        killProcWithEscalation(proc);
-        if (!settled) {
-          settled = true;
-          reject(new Error('Paused'));
-        }
-      };
-      if (abortCtrl.signal.aborted) {
-        onAbort();
-        return;
-      }
-      abortCtrl.signal.addEventListener('abort', onAbort, { once: true });
-
-      const baseResumeOffset = item.downloaded_bytes || 0;
-      proc.stdout.on('data', (chunk) => {
-        const lines = chunk.toString().split(/\r?\n/);
-        for (const line of lines) {
-          const pctMatch = line.match(/\[download\]\s+(\d+(?:\.\d+)?)%\s+of\s+~?\s*([\d.]+)([KMG]?i?B)(?:\s+at\s+([\d.]+)([KMG]?i?B)\/s)?/i);
-          if (pctMatch) {
-            const pct = parseFloat(pctMatch[1]) || 0;
-            const parseSize = (numStr, unit) => {
-              const n = parseFloat(numStr) || 0;
-              const u = (unit || '').toUpperCase();
-              if (u.startsWith('G')) return Math.round(n * 1024 * 1024 * 1024);
-              if (u.startsWith('M')) return Math.round(n * 1024 * 1024);
-              if (u.startsWith('K')) return Math.round(n * 1024);
-              return Math.round(n);
-            };
-            const total = parseSize(pctMatch[2], pctMatch[3]);
-            if (total > 0) {
-              const computed = Math.round((pct / 100) * total);
-              item.total_bytes = Math.max(item.total_bytes || 0, total);
-              item.downloaded_bytes = Math.max(baseResumeOffset, computed);
-            }
-            if (pctMatch[4]) {
-              item.speed_bps = parseSize(pctMatch[4], pctMatch[5]);
-            }
-            const completedChunks = Math.floor((pct / 100) * 16);
-            item.segments.forEach((seg, idx) => {
-              seg.is_completed = idx < completedChunks;
-            });
-          }
-        }
-      });
-
-      proc.stderr.on('data', (chunk) => {
-        if (stderrBuf.length < 4096) stderrBuf += chunk.toString();
-      });
-
-      proc.on('error', (err) => {
-        abortCtrl.signal.removeEventListener('abort', onAbort);
-        if (!settled) {
-          settled = true;
-          reject(err);
-        }
-      });
-
-      proc.on('close', (code) => {
-        abortCtrl.signal.removeEventListener('abort', onAbort);
-        if (settled) return;
-        settled = true;
-        if (code === 0) {
-          resolve();
-        } else {
-          reject(new Error(`yt-dlp exited with code ${code}${stderrBuf.trim() ? `: ${stderrBuf.trim().slice(-300)}` : ''}`));
-        }
-      });
+  async downloadWithYtDlp(url, dest, partPath, stagingDir, item, _ffmpegPath, abortCtrl) {
+    return await ytdlpWorker.downloadWithYtDlp({
+      url,
+      partPath,
+      stagingDir,
+      item,
+      abortCtrl,
+      engineManager,
+      moveFileAtomicFn: moveFileAtomic
     });
-
-    const expectedFile = path.join(stagingDir, isAudioOnly ? 'ytdlp_audio.mp3' : 'ytdlp_video.mp4');
-    if (fs.existsSync(expectedFile)) {
-      moveFileAtomic(expectedFile, partPath);
-    } else {
-      const files = fs.readdirSync(stagingDir).filter(f => !f.endsWith('.part') && !f.endsWith('.ytdl') && f !== 'meta.json');
-      if (files.length === 0) {
-        throw new Error('yt-dlp finished without producing output file');
-      }
-      moveFileAtomic(path.join(stagingDir, files[0]), partPath);
-    }
   }
 
   async downloadYouTubeVideo(item, abortCtrl) {
@@ -1577,30 +1446,6 @@ class DownloadManager {
 
     const stagingDir = this.getTaskStagingDir(item.id);
     if (!fs.existsSync(stagingDir)) fs.mkdirSync(stagingDir, { recursive: true });
-    const metaPath = path.join(stagingDir, 'meta.json');
-
-    let savedMeta = null;
-    if (fs.existsSync(metaPath)) {
-      try {
-        savedMeta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-      } catch (err) {
-        console.warn('[TurboGrab Meta Notice]:', err && err.message ? err.message : err);
-      }
-    }
-
-    let info = null;
-    try {
-      info = await ytdl.getInfo(url);
-      if (!savedMeta && info && info.videoDetails && info.videoDetails.title) {
-        const safeTitle = sanitizeFilename(`${info.videoDetails.title}.mp4`, item.filename);
-        const resolved = this.resolveDestinationPath(safeTitle, item.destination_folder || null, null, item.id);
-        item.filename = resolved.filename;
-        item.category = resolved.category;
-        item.destination_path = resolved.destPath;
-      }
-    } catch (e) {
-      console.warn('[Ytdl getInfo notice]:', e.message);
-    }
 
     const reqQuality = (item.quality || '').toLowerCase();
     const isAudioOnly = reqQuality === 'audio' || reqQuality === 'mp3' || reqQuality === 'm4a';
@@ -1615,12 +1460,6 @@ class DownloadManager {
 
     const dest = item.destination_path;
     const partPath = `${dest}.part`;
-    const ffmpegPath = streamDemuxer.getFFmpegPath();
-    const trackHeaders = {
-      'User-Agent': item.user_agent || DEFAULT_USER_AGENT,
-      'Referer': 'https://www.youtube.com/'
-    };
-
     const cleanupPartOnly = () => {
       try { if (fs.existsSync(partPath)) fs.unlinkSync(partPath); } catch (_) {}
     };
@@ -1630,249 +1469,16 @@ class DownloadManager {
     };
 
     try {
-      let ytdlSucceeded = false;
-      let ytdlErr = null;
-
-      try {
-        if (!info) info = await ytdl.getInfo(url);
-
-        if (isAudioOnly) {
-          let audioFormat = savedMeta && savedMeta.audioItag
-            ? info.formats.find(f => f.itag === savedMeta.audioItag)
-            : null;
-          if (!audioFormat) {
-            audioFormat = info.formats.find(f => f.hasAudio && !f.hasVideo && (f.audioBitrate || 0) >= 128) ||
-                          info.formats.find(f => f.hasAudio && !f.hasVideo) ||
-                          info.formats.find(f => f.hasAudio);
-          }
-          if (!audioFormat || !audioFormat.url) throw new Error('No downloadable audio track found');
-
-          const audioSize = parseInt(audioFormat.contentLength || '0', 10) || (savedMeta?.audioSize || 0);
-          if (audioSize > 0) item.total_bytes = audioSize;
-
-          const audioPart = path.join(stagingDir, 'audio.part');
-          fs.writeFileSync(metaPath, JSON.stringify({
-            isAudioOnly: true,
-            audioItag: audioFormat.itag,
-            audioSize
-          }));
-
-          let lastTime = Date.now();
-          let lastBytes = fs.existsSync(audioPart) ? fs.statSync(audioPart).size : 0;
-          item.downloaded_bytes = lastBytes;
-          this.saveTask(item);
-
-          await this.downloadResumableTrackToFile(audioFormat.url, audioPart, audioSize, trackHeaders, abortCtrl, (bytes) => {
-            item.downloaded_bytes = bytes;
-            const now = Date.now();
-            if (now - lastTime >= 250) {
-              const dt = (now - lastTime) / 1000;
-              item.speed_bps = Math.round((bytes - lastBytes) / dt);
-              if (item.total_bytes > bytes && item.speed_bps > 0) {
-                item.eta_seconds = Math.round((item.total_bytes - bytes) / item.speed_bps);
-              }
-              lastTime = now;
-              lastBytes = bytes;
-              if (item.total_bytes > 0) {
-                const pct = bytes / item.total_bytes;
-                const completedChunks = Math.floor(pct * 16);
-                item.segments.forEach((seg, idx) => { seg.is_completed = idx < completedChunks; });
-              }
-            }
-          });
-
-          if (abortCtrl.signal.aborted) throw new Error('Paused');
-
-          // Stage 2: Convert audio.part to MP3 with abort support
-          item.status = 'demuxing';
-          await runFfmpegWithAbort(
-            ffmpegPath,
-            [
-              '-loglevel', 'error',
-              '-y',
-              '-i', audioPart,
-              '-f', 'mp3',
-              '-c:a', 'libmp3lame',
-              '-q:a', '2',
-              partPath
-            ],
-            abortCtrl,
-            item.status === 'cancelled' ? 'Cancelled' : 'Paused'
-          );
-        } else {
-          const isMp4Video = (f) => (f.mimeType || '').toLowerCase().includes('video/mp4') || f.container === 'mp4';
-
-          let videoFormat = savedMeta && savedMeta.videoItag
-            ? info.formats.find(f => f.itag === savedMeta.videoItag)
-            : null;
-          let audioFormat = savedMeta && savedMeta.audioItag
-            ? info.formats.find(f => f.itag === savedMeta.audioItag)
-            : null;
-
-          if (!videoFormat) {
-            let targetNumber = reqQuality.replace(/[^0-9]/g, '');
-            if (reqQuality.includes('4k') || reqQuality.includes('2160')) targetNumber = '2160';
-            else if (reqQuality.includes('2k') || reqQuality.includes('1440')) targetNumber = '1440';
-            const targetHeight = targetNumber ? parseInt(targetNumber, 10) : 0;
-
-            const withHeight = info.formats
-              .filter(f => f.hasVideo)
-              .map(f => {
-                let h = Number(f.height) || 0;
-                if (!h && f.qualityLabel) {
-                  const m = String(f.qualityLabel).match(/(\d{3,4})p/i);
-                  if (m) h = parseInt(m[1], 10);
-                }
-                return { f, h };
-              })
-              .sort((a, b) => b.h - a.h);
-
-            if (targetHeight > 0) {
-              // Exact match first, otherwise cap at highest available <= targetHeight (never exceed real quality)
-              const exact = withHeight.filter(x => x.h === targetHeight);
-              const capped = exact.length > 0 ? exact : withHeight.filter(x => x.h > 0 && x.h <= targetHeight);
-              const pickPool = capped.length > 0 ? capped : withHeight;
-              videoFormat = (pickPool.find(x => !x.f.hasAudio && isMp4Video(x.f)) ||
-                             pickPool.find(x => !x.f.hasAudio) ||
-                             pickPool[0])?.f || null;
-            }
-            if (!videoFormat) {
-              videoFormat = (withHeight.find(x => !x.f.hasAudio && isMp4Video(x.f)) ||
-                             withHeight.find(x => !x.f.hasAudio) ||
-                             withHeight[0])?.f || null;
-            }
-          }
-
-          if (!audioFormat) {
-            audioFormat = info.formats.find(f => f.hasAudio && !f.hasVideo && ((f.mimeType || '').includes('audio/mp4') || f.container === 'mp4')) ||
-                          info.formats.find(f => f.hasAudio && !f.hasVideo) ||
-                          info.formats.find(f => f.hasAudio);
-          }
-
-          if (!videoFormat || !videoFormat.url) {
-            throw new Error('No downloadable video stream URL found');
-          }
-
-          const needsDualTrack = Boolean(audioFormat && audioFormat.url && (!videoFormat.hasAudio || videoFormat.itag !== audioFormat.itag));
-          const videoSize = parseInt(videoFormat.contentLength || '0', 10) || (savedMeta?.videoSize || 0);
-          const audioSize = needsDualTrack ? (parseInt(audioFormat.contentLength || '0', 10) || (savedMeta?.audioSize || 0)) : 0;
-          const totalEstimated = videoSize + audioSize;
-          if (totalEstimated > 0) item.total_bytes = totalEstimated;
-
-          fs.writeFileSync(metaPath, JSON.stringify({
-            isAudioOnly: false,
-            videoItag: videoFormat.itag,
-            audioItag: needsDualTrack ? audioFormat.itag : null,
-            videoSize,
-            audioSize
-          }));
-
-          const videoPart = path.join(stagingDir, 'video.part');
-          const audioPart = path.join(stagingDir, 'audio.part');
-
-          let videoBytes = fs.existsSync(videoPart) ? fs.statSync(videoPart).size : 0;
-          let audioBytes = needsDualTrack && fs.existsSync(audioPart) ? fs.statSync(audioPart).size : 0;
-          let lastTime = Date.now();
-          let lastBytes = videoBytes + audioBytes;
-          item.downloaded_bytes = lastBytes;
-          if (item.total_bytes > 0) {
-            const pct = lastBytes / item.total_bytes;
-            const completedChunks = Math.floor(pct * 16);
-            item.segments.forEach((seg, idx) => { seg.is_completed = idx < completedChunks; });
-          }
-          this.saveTask(item);
-
-          const updateCombinedProgress = () => {
-            item.downloaded_bytes = videoBytes + audioBytes;
-            const now = Date.now();
-            if (now - lastTime >= 250) {
-              const dt = (now - lastTime) / 1000;
-              const speed = Math.round((item.downloaded_bytes - lastBytes) / dt);
-              item.speed_bps = speed;
-              if (item.total_bytes > item.downloaded_bytes && speed > 0) {
-                item.eta_seconds = Math.round((item.total_bytes - item.downloaded_bytes) / speed);
-              }
-              lastTime = now;
-              lastBytes = item.downloaded_bytes;
-              if (item.total_bytes > 0) {
-                const pct = item.downloaded_bytes / item.total_bytes;
-                const completedChunks = Math.floor(pct * 16);
-                item.segments.forEach((seg, idx) => { seg.is_completed = idx < completedChunks; });
-              }
-            }
-          };
-
-          // Stage 1: Download both tracks concurrently with byte-range resumption
-          const tasks = [
-            this.downloadResumableTrackToFile(videoFormat.url, videoPart, videoSize, trackHeaders, abortCtrl, (b) => {
-              videoBytes = b;
-              updateCombinedProgress();
-            })
-          ];
-          if (needsDualTrack) {
-            tasks.push(
-              this.downloadResumableTrackToFile(audioFormat.url, audioPart, audioSize, trackHeaders, abortCtrl, (b) => {
-                audioBytes = b;
-                updateCombinedProgress();
-              })
-            );
-          }
-
-          await Promise.all(tasks);
-          if (abortCtrl.signal.aborted) throw new Error('Paused');
-
-          // Stage 2: Mux local staged files cleanly with FFmpeg + abort support
-          item.status = 'demuxing';
-          if (needsDualTrack) {
-            const videoCodecArg = isMp4Video(videoFormat) ? 'copy' : 'libx264';
-            await runFfmpegWithAbort(
-              ffmpegPath,
-              [
-                '-loglevel', 'error',
-                '-y',
-                '-i', videoPart,
-                '-i', audioPart,
-                '-c:v', videoCodecArg,
-                '-c:a', 'aac',
-                '-movflags', '+faststart',
-                '-f', 'mp4',
-                partPath
-              ],
-              abortCtrl,
-              item.status === 'cancelled' ? 'Cancelled' : 'Paused'
-            );
-          } else {
-            moveFileAtomic(videoPart, partPath);
-          }
-        }
-
-        const partStat = fs.existsSync(partPath) ? fs.statSync(partPath) : null;
-        if (!partStat || partStat.size < 1024) {
-          throw new Error(`YouTube download produced invalid output (${partStat ? partStat.size : 0} bytes)`);
-        }
-        ytdlSucceeded = true;
-      } catch (err) {
-        ytdlErr = err;
-        cleanupPartOnly();
-        if (abortCtrl.signal.aborted || item.status === 'paused' || item.status === 'cancelled') {
-          throw err;
-        }
-        console.warn('[TurboGrab YouTube] ytdl-core pipeline failed, attempting yt-dlp fallback:', err.message);
-      }
-
-      if (!ytdlSucceeded) {
-        try {
-          await this.downloadWithYtDlp(url, dest, partPath, stagingDir, item, ffmpegPath, abortCtrl);
-        } catch (ytdlpErr) {
-          cleanupPartOnly();
-          if (abortCtrl.signal.aborted || item.status === 'paused' || item.status === 'cancelled') {
-            throw ytdlpErr;
-          }
-          throw new Error(
-            `YouTube download failed (${ytdlErr ? ytdlErr.message : 'unknown error'}; fallback: ${ytdlpErr.message})`
-          );
-        }
-      }
+      this.saveTask(item);
+      await ytdlpWorker.downloadWithYtDlp({
+        url,
+        partPath,
+        stagingDir,
+        item,
+        abortCtrl,
+        engineManager,
+        moveFileAtomicFn: moveFileAtomic
+      });
 
       const finalPartStat = fs.existsSync(partPath) ? fs.statSync(partPath) : null;
       if (!finalPartStat || finalPartStat.size === 0) {
@@ -1884,18 +1490,27 @@ class DownloadManager {
         throw new Error(item.status === 'cancelled' ? 'Cancelled' : 'Paused');
       }
 
-      moveFileAtomic(partPath, dest);
+      // Update destination path if yt-dlp resolved a clearer title
+      let finalDest = dest;
+      if (item.filename && item.filename !== path.basename(dest)) {
+        const resolvedTitleDest = this.resolveDestinationPath(item.filename, item.destination_folder || null, null, item.id);
+        item.filename = resolvedTitleDest.filename;
+        item.category = resolvedTitleDest.category;
+        item.destination_path = resolvedTitleDest.destPath;
+        finalDest = resolvedTitleDest.destPath;
+      }
+
+      moveFileAtomic(partPath, finalDest);
       cleanupAllStaging();
 
       await this.finalizeCompletedDownload(
         item,
-        dest,
-        `[TurboGrab] YouTube Video Download Completed: ${dest}`
+        finalDest,
+        `[TurboGrab] YouTube Video Download Completed: ${finalDest}`
       );
     } catch (err) {
       cleanupPartOnly();
       if (abortCtrl.signal.aborted || item.status === 'paused' || item.status === 'cancelled') {
-        // Keep stagingDir intact on pause so resume picks up from exact disk bytes!
         if (item.status === 'paused') {
           let stagedBytes = 0;
           try {
@@ -1906,12 +1521,8 @@ class DownloadManager {
                 }
               }
             }
-          } catch (err) {
-            console.warn('[TurboGrab Staging Stat Notice]:', err && err.message ? err.message : err);
-          }
-          if (stagedBytes > 0) {
-            item.downloaded_bytes = stagedBytes;
-          }
+          } catch (_) {}
+          if (stagedBytes > 0) item.downloaded_bytes = stagedBytes;
           item.speed_bps = 0;
           this.saveTask(item);
         } else if (item.status === 'cancelled') {
@@ -1929,7 +1540,57 @@ class DownloadManager {
     }
   }
 
+  async downloadTelegramMedia(item, abortCtrl, route) {
+    const { url } = item;
+    item.status = 'downloading';
+    this.saveTask(item);
+
+    try {
+      const outDir = await tdlWorkerQueue.enqueueAndRun({
+        url,
+        item,
+        abortCtrl,
+        engineManager,
+        isJsonExport: Boolean(route && route.isTelegramJson)
+      });
+
+      if (abortCtrl.signal.aborted || item.status === 'paused' || item.status === 'cancelled') {
+        throw new Error(item.status === 'cancelled' ? 'Cancelled' : 'Paused');
+      }
+
+      item.destination_path = outDir;
+      item.status = 'completed';
+      item.speed_bps = 0;
+      item.eta_seconds = 0;
+      item.completed_at = Date.now();
+      item.segments.forEach((s) => { s.is_completed = true; });
+      this.saveTask(item);
+      db.recordHistory(item);
+      console.log(`[TurboGrab] Telegram Download Completed -> ${outDir}`);
+      if (this.onNotification) this.onNotification('completed', item);
+      this.processQueue();
+    } catch (err) {
+      if (abortCtrl.signal.aborted || item.status === 'paused' || item.status === 'cancelled') {
+        if (item.status === 'paused') {
+          item.speed_bps = 0;
+          this.saveTask(item);
+        }
+        return;
+      }
+      console.error('[Telegram Download Error]:', err);
+      item.status = 'error';
+      item.error_message = err.message;
+      item.speed_bps = 0;
+      this.saveTask(item);
+      if (this.onNotification) this.onNotification('error', item);
+      this.processQueue();
+    }
+  }
+
   async fetchFollowingRedirects(initialUrl, method, baseHeaders, extraHeaders, signal, timeoutMs = 20000) {
+    if (urlRouter.isTelegramUrl(initialUrl)) {
+      throw new Error('HTTP_BLOCKED_TELEGRAM: Telegram URLs cannot use the native HTTP engine');
+    }
     let currentUrl = initialUrl;
     let currentMethod = method;
     const cookieJar = new Map();
@@ -1960,6 +1621,9 @@ class DownloadManager {
           throw new Error(`Too many redirects (${maxRedirects}) resolving download URL`);
         }
         currentUrl = new URL(location, currentUrl).toString();
+        if (urlRouter.isTelegramUrl(currentUrl)) {
+          throw new Error('HTTP_BLOCKED_TELEGRAM: Redirected to Telegram URL which cannot use the native HTTP engine');
+        }
         if (resp.status === 303 && currentMethod !== 'HEAD' && currentMethod !== 'GET') {
           currentMethod = 'GET';
         }
@@ -1975,6 +1639,9 @@ class DownloadManager {
   }
 
   async probeDownload(url, baseHeaders, signal) {
+    if (urlRouter.isTelegramUrl(url)) {
+      throw new Error('HTTP_BLOCKED_TELEGRAM: Telegram URLs cannot use the native HTTP engine');
+    }
     let probeResp = null;
     let resolvedUrl = url;
     let usedRangeGet = false;
@@ -2866,7 +2533,10 @@ class DownloadManager {
       return false;
     }
     if (item.status === 'paused' || item.status === 'error' || item.status === 'queued') {
-      if (this.getActiveCount() >= this.maxConcurrent) {
+      const isTdl = urlRouter.classifyUrl(item.url).engine === 'tdl';
+      const limit = isTdl ? tdlWorkerQueue.maxConcurrent : this.maxConcurrent;
+      const active = isTdl ? this.getActiveTelegramCount() : this.getActiveCount();
+      if (active >= limit) {
         item.status = 'queued';
         item.error_message = null;
         item.speed_bps = 0;
@@ -2916,8 +2586,11 @@ class DownloadManager {
     const safeTaskId = String(id).replace(/[^a-zA-Z0-9_-]/g, '_');
     const ytStagingDir = this.getTaskStagingDir(id);
     await unlinkWithRetry(ytStagingDir, true);
+    const tdlJobDir = path.join(appPaths.getJobsDir(), safeTaskId);
+    await unlinkWithRetry(tdlJobDir, true);
 
     if (destPath) {
+      cleanupOrphanedTmpFiles([path.dirname(destPath)]);
       const partPath = `${destPath}.part`;
       const hlsTempDir = path.join(path.dirname(destPath), `.turbograb_tmp_${safeTaskId}`);
       await unlinkWithRetry(hlsTempDir, true);
@@ -2969,9 +2642,9 @@ class DownloadManager {
     }
     try {
       if (action === 'shutdown') {
-        if (process.platform === 'win32') spawn('shutdown', ['/s', '/t', '30'], { detached: true, stdio: 'ignore' }).unref();
+        if (process.platform === 'win32') spawn('shutdown', ['/s', '/t', '30'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
       } else if (action === 'sleep') {
-        if (process.platform === 'win32') spawn('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0'], { detached: true, stdio: 'ignore' }).unref();
+        if (process.platform === 'win32') spawn('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
       }
     } catch (_) {}
   }
@@ -3052,6 +2725,7 @@ class DownloadManager {
     if (this.autoSaveInterval) clearInterval(this.autoSaveInterval);
     this.schedulerInterval = null;
     this.autoSaveInterval = null;
+    try { engineManager.stopAutoUpdater(); } catch (_) {}
   }
 }
 

@@ -12,15 +12,63 @@ const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></
 global.window = dom.window;
 global.document = dom.window.document;
 global.HTMLElement = dom.window.HTMLElement;
+global.HTMLFormElement = dom.window.HTMLFormElement;
+global.HTMLInputElement = dom.window.HTMLInputElement;
+global.HTMLSelectElement = dom.window.HTMLSelectElement;
+global.HTMLButtonElement = dom.window.HTMLButtonElement;
+global.Element = dom.window.Element;
+global.SVGElement = dom.window.SVGElement;
+global.DocumentFragment = dom.window.DocumentFragment;
+global.NodeFilter = dom.window.NodeFilter;
+global.MutationObserver = dom.window.MutationObserver;
+global.getComputedStyle = dom.window.getComputedStyle;
+if (!dom.window.requestAnimationFrame) {
+  dom.window.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+}
+if (!dom.window.cancelAnimationFrame) {
+  dom.window.cancelAnimationFrame = (id) => clearTimeout(id);
+}
+global.requestAnimationFrame = dom.window.requestAnimationFrame;
+global.cancelAnimationFrame = dom.window.cancelAnimationFrame;
 global.Event = dom.window.Event;
+global.CustomEvent = dom.window.CustomEvent;
 global.MouseEvent = dom.window.MouseEvent;
 global.KeyboardEvent = dom.window.KeyboardEvent;
 global.Node = dom.window.Node;
 global.localStorage = dom.window.localStorage;
+if (!dom.window.matchMedia) {
+  dom.window.matchMedia = () => ({
+    matches: false,
+    media: '',
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  });
+}
+global.matchMedia = dom.window.matchMedia;
+if (!global.ResizeObserver) {
+  global.ResizeObserver = class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
 if (!global.navigator) {
   Object.defineProperty(global, 'navigator', { value: dom.window.navigator, writable: true });
 }
 global.IS_REACT_ACT_ENVIRONMENT = true;
+
+const srcDirRoot = path.resolve(__dirname, '..', 'src');
+const originalResolveFilename = Module._resolveFilename;
+Module._resolveFilename = function (request, parent, isMain, options) {
+  if (typeof request === 'string' && request.startsWith('@/')) {
+    return originalResolveFilename.call(this, path.join(srcDirRoot, request.slice(2)), parent, isMain, options);
+  }
+  return originalResolveFilename.call(this, request, parent, isMain, options);
+};
 
 // Register on-the-fly TypeScript/TSX loader using repo's typescript dependency
 require.extensions['.ts'] = require.extensions['.tsx'] = function compileTs(module, filename) {

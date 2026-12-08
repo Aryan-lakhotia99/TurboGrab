@@ -10,11 +10,15 @@ export type SidebarView =
   | 'failed'
   | 'scheduled'
   | 'video'
+  | 'cat-archives'
+  | 'cat-documents'
+  | 'cat-software'
   | 'categories'
   | 'history'
   | 'analytics'
   | 'settings'
-  | 'browser-integration';
+  | 'browser-integration'
+  | 'telegram';
 
 export interface DetectedBrowser {
   id: string;
@@ -158,4 +162,41 @@ export interface AnalyticsData {
   totalBytes: number;
   categoryBreakdown: { category: string; count: number; bytes: number }[];
   historyItems: { completed_at: number; file_size: number }[];
+}
+
+export interface TelegramOpts {
+  filter?: 'videos' | 'all' | 'documents';
+  takeout?: boolean;
+  chatId?: string;
+  rangeFrom?: number;
+  rangeTo?: number;
+  latestLimit?: number;
+  topicId?: string;
+}
+
+export interface TelegramStatus {
+  engineInstalled: boolean;
+  engineVersion: string | null;
+  authState: 'checking' | 'authenticated' | 'unauthenticated' | 'expired';
+  connected: boolean;
+  installed: boolean;
+  chatCount: number;
+  namespace?: string;
+  lastError?: string | null;
+}
+
+export interface TelegramAuthStepPayload {
+  step: 'idle' | 'connecting' | 'awaiting_code' | 'awaiting_2fa' | 'awaiting_qr' | 'authenticated' | 'error';
+  qrUri?: string | null;
+  qrLines?: string[] | null;
+  error?: string;
+  status?: TelegramStatus;
+}
+
+export interface TelegramChatItem {
+  id: string;
+  visible_name: string;
+  username: string | null;
+  type: string;
+  topics?: { id: number; title: string }[];
 }

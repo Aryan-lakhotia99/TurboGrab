@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { execSync, spawn } = require('child_process');
+const appPaths = require('./appPaths.cjs');
 
 class BrowserDetector {
   constructor() {
@@ -210,7 +211,7 @@ class BrowserDetector {
           results.push({ key: b.regKey, success: false, error: err.message });
         }
       }
-      const nativeDir = path.join(os.homedir(), '.turbograb', 'native-host');
+      const nativeDir = appPaths.getNativeHostDir();
       for (const f of ['com.turbograb.host.json', 'com.turbograb.host.firefox.json']) {
         const fp = path.join(nativeDir, f);
         try { if (fs.existsSync(fp)) fs.unlinkSync(fp); } catch (_) {}
@@ -252,7 +253,7 @@ class BrowserDetector {
 
     if (this.platform === 'win32') {
       const hostBatPath = path.join(rootDir, 'extension', 'host', 'turbograb_host.bat');
-      const userNativeDir = path.join(os.homedir(), '.turbograb', 'native-host');
+      const userNativeDir = appPaths.getNativeHostDir();
       fs.mkdirSync(userNativeDir, { recursive: true });
 
       const chromeManifest = path.join(userNativeDir, 'com.turbograb.host.json');

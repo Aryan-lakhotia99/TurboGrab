@@ -1,5 +1,8 @@
 const { app, BrowserWindow, ipcMain, shell, clipboard, Notification, dialog, Tray, Menu, nativeImage } = require('electron');
 
+// Ensure persistent userData resolves to TurboGrab across NSIS & Portable builds
+app.setName('TurboGrab');
+
 // Prevent duplicate instances sharing the same userData lock
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
@@ -13,6 +16,9 @@ app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
 const http = require('http');
 const path = require('path');
 const fs = require('fs');
+if (!process.env.TURBOGRAB_USER_DATA_DIR) {
+  process.env.TURBOGRAB_USER_DATA_DIR = app.getPath('userData');
+}
 const downloadManager = require('./engine/downloadManager.cjs');
 const {
   PORT: BRIDGE_PORT,
@@ -24,6 +30,10 @@ const {
 } = require('./engine/wsServer.cjs');
 const db = require('./engine/db.cjs');
 const browserDetector = require('./engine/browserDetector.cjs');
+const engineManager = require('./engine/engineManager.cjs');
+const { tdlWorkerQueue } = require('./engine/tdlWorker.cjs');
+const { telegramAuthSession } = require('./engine/telegramAuth.cjs');
+const urlRouter = require('./engine/urlRouter.cjs');
 
 let mainWindow = null;
 let tray = null;
@@ -82,7 +92,7 @@ function hideWindowToTray(event) {
       try {
         t.displayBalloon({
           iconType: 'info',
-          title: 'TurboEXE Running in Background',
+          title: 'TurboGrab Running in Background',
           content: 'Downloads and browser interception stay active in the system tray.'
         });
       } catch (_) {}
@@ -99,9 +109,9 @@ function updateTrayTooltip() {
     const speedBps = Number(stats && stats.global_speed_bps) || 0;
     if (active > 0) {
       const speedMb = (speedBps / (1024 * 1024)).toFixed(2);
-      tray.setToolTip(`TurboEXE 1.1 • ${active} active (${speedMb} MB/s) — Background`);
+      tray.setToolTip(`TurboGrab 1.1 • ${active} active (${speedMb} MB/s) — Background`);
     } else {
-      tray.setToolTip(`TurboEXE 1.1 • Running in background (127.0.0.1:${BRIDGE_PORT})`);
+      tray.setToolTip(`TurboGrab 1.1 • Running in background (127.0.0.1:${BRIDGE_PORT})`);
     }
   } catch (_) {}
 }
@@ -216,10 +226,23 @@ function showFatalStartupError(title, detail) {
   }
 }
 
+function getAppIconPath() {
+  const candidates = [
+    path.join(__dirname, '..', 'build', 'icon.png'),
+    path.join(__dirname, '..', 'build', 'icon.ico'),
+    path.join(getUnpackedRoot(), 'build', 'icon.png'),
+    path.join(getExtensionDir(), 'icons', 'icon128.png'),
+    path.join(getExtensionDir(), 'icons', 'icon32.png')
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
 function createTrayIfNeeded() {
   if (tray) return tray;
   try {
     const iconCandidates = [
+      path.join(__dirname, '..', 'build', 'icon.png'),
+      path.join(getUnpackedRoot(), 'build', 'icon.png'),
       path.join(getExtensionDir(), 'icons', 'icon32.png'),
       path.join(getExtensionDir(), 'icons', 'icon48.png'),
       path.join(getExtensionDir(), 'icons', 'icon16.png'),
@@ -235,7 +258,7 @@ function createTrayIfNeeded() {
     updateTrayTooltip();
     const contextMenu = Menu.buildFromTemplate([
       {
-        label: 'Open TurboEXE',
+        label: 'Open TurboGrab',
         click: () => {
           showMainWindow().catch(() => {});
         }
@@ -307,16 +330,19 @@ async function createWindow() {
 
   isPromptListenerReady = false;
   const themeSetting = (() => {
-    try { return db.getSetting('theme'); } catch (_) { return 'light'; }
+    try { return db.getSetting('theme') || 'dark'; } catch (_) { return 'dark'; }
   })();
 
+  const windowIcon = getAppIconPath();
   mainWindow = new BrowserWindow({
     width: 1240,
     height: 840,
-    minWidth: 960,
+    minWidth: 900,
     minHeight: 640,
+    show: true,
+    ...(windowIcon ? { icon: windowIcon } : {}),
     title: 'TurboGrab • Smart Download Manager',
-    backgroundColor: themeSetting === 'dark' ? '#030712' : '#FAFAFA',
+    backgroundColor: themeSetting === 'light' ? '#FAFAFA' : '#09090B',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
@@ -329,6 +355,15 @@ async function createWindow() {
   });
 
   mainWindow.setMenuBarVisibility(false);
+
+  mainWindow.once('ready-to-show', () => {
+    try {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    } catch (_) {}
+  });
 
   // Capture renderer console logs using modern Electron Event<WebContentsConsoleMessageEventParams> signature
   mainWindow.webContents.on('console-message', (details) => {
@@ -452,6 +487,74 @@ app.whenReady().then(async () => {
       syncAutoStartSetting(db.getSetting('start_with_windows') !== 'false');
     }
   } catch (_) {}
+
+  // Background silent updater for external CLI engines (yt-dlp & tdl)
+  try {
+    engineManager.startAutoUpdater();
+  } catch (_) {}
+
+  const emitTelegramAuthStep = (payload) => {
+    try {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('telegram-auth-step', payload);
+      }
+    } catch (_) {}
+  };
+
+  // Telegram (tdl) Backend IPC Handlers
+  ipcMain.handle('tdl_auth_status', async () => {
+    return await tdlWorkerQueue.checkAuthStatus(engineManager);
+  });
+  ipcMain.handle('telegram_get_status', async () => {
+    return await tdlWorkerQueue.checkAuthStatus(engineManager);
+  });
+  ipcMain.handle('telegram_install_engine', async () => {
+    const binPath = await engineManager.ensureEngine('tdl', (prog) => {
+      try {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('telegram-install-progress', prog);
+        }
+      } catch (_) {}
+    });
+    return { installed: Boolean(binPath), path: binPath, status: await tdlWorkerQueue.checkAuthStatus(engineManager) };
+  });
+  ipcMain.handle('telegram_login_start_phone', async (_event, phone) => {
+    return await telegramAuthSession.startPhoneLogin(phone, emitTelegramAuthStep);
+  });
+  ipcMain.handle('telegram_login_submit_code', async (_event, code) => {
+    return telegramAuthSession.submitCode(code);
+  });
+  ipcMain.handle('telegram_login_submit_2fa', async (_event, password) => {
+    return telegramAuthSession.submit2fa(password);
+  });
+  ipcMain.handle('telegram_login_start_qr', async () => {
+    return await telegramAuthSession.startQrLogin(emitTelegramAuthStep);
+  });
+  ipcMain.handle('tdl_start_qr_login', async () => {
+    return await telegramAuthSession.startQrLogin(emitTelegramAuthStep);
+  });
+  ipcMain.handle('telegram_login_import_desktop', async (_event, opts) => {
+    return await telegramAuthSession.importDesktop(opts || {}, emitTelegramAuthStep);
+  });
+  ipcMain.handle('telegram_cancel_login', async () => {
+    telegramAuthSession.cancelLogin(emitTelegramAuthStep);
+    return { cancelled: true };
+  });
+  ipcMain.handle('telegram_list_chats', async () => {
+    return await tdlWorkerQueue.listChats(engineManager);
+  });
+  const handleTelegramLogout = async () => {
+    telegramAuthSession.cancelLogin(emitTelegramAuthStep);
+    // Cancel any active or queued Telegram downloads before wiping tdl_storage
+    for (const [dlId, dlItem] of Array.from(downloadManager.downloads.entries())) {
+      if (urlRouter.classifyUrl(dlItem.url).engine === 'tdl') {
+        await downloadManager.cancelDownload(dlId, false).catch(() => {});
+      }
+    }
+    return await tdlWorkerQueue.logout(engineManager);
+  };
+  ipcMain.handle('telegram_logout', handleTelegramLogout);
+  ipcMain.handle('tdl_logout', handleTelegramLogout);
 
   // Route intercepted downloads from browser extension to UI modal if ask_download_location is enabled
   setInterceptHandler((payload) => {
@@ -754,6 +857,10 @@ app.whenReady().then(async () => {
     if (!target || !target.executablePath) return false;
 
     const extPath = getExtensionDir();
+    if (!fs.existsSync(extPath)) {
+      shell.openExternal(target.storeUrl).catch(() => {});
+      return false;
+    }
     const { spawn } = require('child_process');
 
     // 1. Open the extension folder in File Explorer so the user can easily select or drag it
@@ -784,6 +891,9 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('open-extension-folder', async () => {
     const extPath = getExtensionDir();
+    if (!fs.existsSync(extPath)) {
+      return { success: false, error: 'Browser extension folder is distributed separately and not bundled inside the packaged app.' };
+    }
     try {
       await shell.openPath(extPath);
       return { success: true, path: extPath };
@@ -794,6 +904,9 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('export-extension-to-downloads', async () => {
     const srcExt = getExtensionDir();
+    if (!fs.existsSync(srcExt)) {
+      return { success: false, error: 'Browser extension folder is distributed separately and not bundled inside the packaged app.' };
+    }
     const baseDir = db.getSetting('default_download_folder') || app.getPath('downloads');
     const destDir = path.join(baseDir, 'TurboGrab-Extension');
     try {
@@ -833,6 +946,8 @@ app.on('before-quit', () => {
     clearInterval(trayTooltipTimer);
     trayTooltipTimer = null;
   }
+  try { telegramAuthSession.cancelLogin(); } catch (_) {}
+  try { engineManager.stopAutoUpdater(); } catch (_) {}
   try { downloadManager.bulkPause(); } catch (_) {}
   try { downloadManager.dispose(); } catch (_) {}
   if (tray) {

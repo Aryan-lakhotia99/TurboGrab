@@ -1,6 +1,8 @@
 import React from 'react';
-import { Zap, Play, Pause, Maximize2, Activity } from 'lucide-react';
-import { EngineStats } from '../types';
+import { Zap, Play, Pause, Maximize2 } from 'lucide-react';
+import { EngineStats } from '@/types';
+import { formatSpeed } from '@/lib/format';
+import { Button } from '@/components/ui/button';
 
 interface MiniFloatingBarProps {
   stats: EngineStats;
@@ -15,67 +17,65 @@ export const MiniFloatingBar: React.FC<MiniFloatingBarProps> = ({
   onRestore,
   onBulkPause,
   onBulkResume,
-  isDark = false,
 }) => {
-  const formatSpeed = (bps: number) => {
-    if (bps === 0) return '0.0 MB/s';
-    const mbps = bps / (1024 * 1024);
-    if (mbps < 1) return `${(bps / 1024).toFixed(1)} KB/s`;
-    return `${mbps.toFixed(1)} MB/s`;
-  };
-
   return (
-    <div className={`h-screen w-screen flex flex-col justify-between p-4 border select-none ${
-      isDark ? 'bg-gray-900 border-gray-800 text-gray-100' : 'bg-white border-genesis-border text-genesis-text-primary'
-    }`}>
+    <div className="h-screen w-screen flex flex-col justify-between p-3.5 border border-border bg-card text-foreground select-none">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className="h-7 w-7 rounded bg-genesis-primary flex items-center justify-center text-white">
-            <Zap className="h-4 w-4 fill-white" />
+          <div className="h-6 w-6 rounded bg-primary/15 border border-primary/30 flex items-center justify-center text-primary">
+            <Zap className="h-3.5 w-3.5 stroke-[2]" />
           </div>
           <div>
-            <span className={`font-display font-bold text-xs block leading-tight ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`}>
-              TurboGrab Mini
+            <span className="font-semibold text-xs tracking-tight block leading-tight">
+              TurboGrab
             </span>
-            <span className={`font-mono text-[10px] ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
-              {stats.active_downloads} Active Tasks
+            <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+              {stats.active_downloads} active
             </span>
           </div>
         </div>
 
-        <button
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
           onClick={onRestore}
-          className={`p-1.5 rounded ${isDark ? 'hover:bg-gray-800 text-gray-400 hover:text-gray-200' : 'hover:bg-genesis-muted text-genesis-text-secondary hover:text-genesis-text-primary'}`}
-          title="Restore Full Dashboard"
+          title="Restore Window"
         >
-          <Maximize2 className="h-4 w-4" />
-        </button>
+          <Maximize2 className="h-3.5 w-3.5 stroke-[1.5]" />
+        </Button>
       </div>
 
-      <div className={`p-3 rounded border text-center ${isDark ? 'bg-gray-950 border-gray-800' : 'bg-genesis-background border-genesis-border'}`}>
-        <span className={`text-[10px] uppercase font-bold block ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
-          Aggregate Throughput
+      <div className="p-2.5 rounded-md border border-border bg-background text-center">
+        <span className="text-[10px] uppercase font-medium tracking-wider text-muted-foreground block">
+          Throughput
         </span>
-        <span className="font-mono font-bold text-lg text-genesis-primary">
+        <span className="font-mono font-semibold text-base tabular-nums text-primary">
           {formatSpeed(stats.global_speed_bps)}
         </span>
       </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <button
+      <div className="flex items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
           onClick={onBulkResume}
-          className="flex-1 py-1.5 text-xs font-medium rounded bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 flex items-center justify-center gap-1"
+          className="flex-1"
         >
-          <Play className="h-3 w-3 fill-current" />
+          <Play className="h-3 w-3 stroke-[1.5]" />
           <span>Resume</span>
-        </button>
-        <button
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
           onClick={onBulkPause}
-          className="flex-1 py-1.5 text-xs font-medium rounded bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 flex items-center justify-center gap-1"
+          className="flex-1"
         >
-          <Pause className="h-3 w-3 fill-current" />
+          <Pause className="h-3 w-3 stroke-[1.5]" />
           <span>Pause</span>
-        </button>
+        </Button>
       </div>
     </div>
   );

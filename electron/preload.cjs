@@ -64,4 +64,26 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openExtensionFolder: () => ipcRenderer.invoke('open-extension-folder'),
   exportExtensionToDownloads: () => ipcRenderer.invoke('export-extension-to-downloads'),
   getExtensionPath: () => ipcRenderer.invoke('get-extension-path'),
+
+  // Telegram (tdl) Integration
+  telegramGetStatus: () => ipcRenderer.invoke('telegram_get_status'),
+  telegramInstallEngine: () => ipcRenderer.invoke('telegram_install_engine'),
+  telegramLoginStartPhone: (phone) => ipcRenderer.invoke('telegram_login_start_phone', phone),
+  telegramLoginSubmitCode: (code) => ipcRenderer.invoke('telegram_login_submit_code', code),
+  telegramLoginSubmit2fa: (password) => ipcRenderer.invoke('telegram_login_submit_2fa', password),
+  telegramLoginStartQr: () => ipcRenderer.invoke('telegram_login_start_qr'),
+  telegramLoginImportDesktop: (opts) => ipcRenderer.invoke('telegram_login_import_desktop', opts),
+  telegramCancelLogin: () => ipcRenderer.invoke('telegram_cancel_login'),
+  telegramLogout: () => ipcRenderer.invoke('telegram_logout'),
+  telegramListChats: () => ipcRenderer.invoke('telegram_list_chats'),
+  onTelegramAuthStep: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('telegram-auth-step', handler);
+    return () => ipcRenderer.removeListener('telegram-auth-step', handler);
+  },
+  onTelegramInstallProgress: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('telegram-install-progress', handler);
+    return () => ipcRenderer.removeListener('telegram-install-progress', handler);
+  },
 });

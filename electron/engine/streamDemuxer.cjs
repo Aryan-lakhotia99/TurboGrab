@@ -3,10 +3,18 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
+const appPaths = require('./appPaths.cjs');
 
 function getFFmpegPath() {
   if (process.env.FFMPEG_PATH && fs.existsSync(process.env.FFMPEG_PATH)) {
     return process.env.FFMPEG_PATH;
+  }
+  const managedFfmpeg = path.join(
+    appPaths.getEnginesDir(),
+    process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
+  );
+  if (fs.existsSync(managedFfmpeg)) {
+    return managedFfmpeg;
   }
   if (process.platform === 'win32') {
     try {
@@ -178,7 +186,7 @@ class StreamDemuxer {
       execFile(
         ffprobeBin,
         ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', targetPath],
-        { timeout: 20000, maxBuffer: 4 * 1024 * 1024 },
+        { timeout: 20000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
         (err, stdout, stderr) => {
           if (err) {
             const msg = (stderr && stderr.toString().trim()) || err.message || 'ffprobe failed';
@@ -241,7 +249,7 @@ class StreamDemuxer {
     ];
 
     await new Promise((resolve, reject) => {
-      const proc = spawn(this.ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+      const proc = spawn(this.ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
       let cancelled = false;
       let settled = false;
       let stderrTail = '';
@@ -1062,7 +1070,7 @@ class StreamDemuxer {
 
   spawnFFmpegCommand(args, cancelCheck, isPausedCheck) {
     return new Promise((resolve, reject) => {
-      const proc = spawn(this.ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+      const proc = spawn(this.ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
       let settled = false;
       let cancelled = false;
       let stderrTail = '';

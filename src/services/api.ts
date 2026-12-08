@@ -5,7 +5,11 @@ import {
   CategoryItem,
   ScheduledTask,
   AnalyticsData,
-  InterceptPayload
+  InterceptPayload,
+  TelegramOpts,
+  TelegramStatus,
+  TelegramAuthStepPayload,
+  TelegramChatItem
 } from '../types';
 
 const getElectronAPI = () => {
@@ -40,7 +44,7 @@ let mockCategories: CategoryItem[] = [
   { id: 'cat_other', name: 'Other Files', extensions: [], destination_folder: 'Downloads/Other', is_custom: false },
 ];
 let mockSettings: Record<string, string> = {
-  theme: 'light',
+  theme: 'dark',
   default_download_folder: 'Downloads',
   max_connections_per_task: '16',
   download_mode: 'smart',
@@ -63,6 +67,7 @@ export interface StartDownloadParams {
   mode?: 'normal' | 'high_speed' | 'smart';
   quality?: string;
   checksum_sha256?: string;
+  telegram_opts?: TelegramOpts;
 }
 
 export const api = {
@@ -619,5 +624,128 @@ export const api = {
       return electron.onPromptDownloadLocation(callback);
     }
     return () => {};
-  }
+  },
+
+  isTelegramUrl(rawInput: string): boolean {
+    const trimmed = String(rawInput || '').trim();
+    if (!trimmed) return false;
+    if (/^tg:\/\//i.test(trimmed) || /^@[a-zA-Z][a-zA-Z0-9_]{2,}$/.test(trimmed)) return true;
+    try {
+      const host = new URL(trimmed).hostname.toLowerCase();
+      return (
+        host === 't.me' ||
+        host.endsWith('.t.me') ||
+        host === 'telegram.me' ||
+        host.endsWith('.telegram.me') ||
+        host === 'telegram.dog' ||
+        host === 'web.telegram.org' ||
+        host.endsWith('.telegram.org')
+      );
+    } catch {
+      return false;
+    }
+  },
+
+  async telegramGetStatus(): Promise<TelegramStatus> {
+    const electron = getElectronAPI();
+    if (electron && electron.telegramGetStatus) {
+      return await electron.telegramGetStatus();
+    }
+    return {
+      engineInstalled: false,
+      engineVersion: null,
+      authState: 'unauthenticated',
+      connected: false,
+      installed: false,
+      chatCount: 0,
+    };
+  },
+
+  async telegramInstallEngine(): Promise<{ installed: boolean; path?: string; status?: TelegramStatus }> {
+    const electron = getElectronAPI();
+    if (electron && electron.telegramInstallEngine) {
+      return await electron.telegramInstallEngine();
+    }
+    return { installed: false };
+  },
+
+  async telegramLoginStartPhone(phone: string): Promise<{ started: boolean; step: string }> {
+    const electron = getElectronAPI();
+    if (electron && electron.telegramLoginStartPhone) {
+      return await electron.telegramLoginStartPhone(phone);
+    }
+    throw new Error('Telegram login requires the TurboGrab desktop app');
+  },
+
+  async telegramLoginSubmitCode(code: string): Promise<{ submitted: boolean }> {
+    const electron = getElectronAPI();
+    if (electron && electron.telegramLoginSubmitCode) {
+      return await electron.telegramLoginSubmitCode(code);
+    }
+    throw new Error('Telegram login requires the TurboGrab desktop app');
+  },
+
+  async telegramLoginSubmit2fa(password: string): Promise<{ submitted: boolean }> {
+    const electron = getElectronAPI();
+    if (electron && electron.telegramLoginSubmit2fa) {
+      return await electron.telegramLoginSubmit2fa(password);
+    }
+    throw new Error('Telegram login requires the TurboGrab desktop app');
+  },
+
+  async telegramLoginStartQr(): Promise<{ started: boolean; step: string }> {
+    const electron = getElectronAPI();
+    if (electron && electron.telegramLoginStartQr) {
+      return await electron.telegramLoginStartQr();
+    }
+    throw new Error('Telegram login requires the TurboGrab desktop app');
+  },
+
+  async telegramLoginImportDesktop(opts?: { passcode?: string; desktopPath?: string }): Promise<{ ok: boolean; error?: string; status?: TelegramStatus }> {
+    const electron = getElectronAPI();
+    if (electron && electron.telegramLoginImportDesktop) {
+      return await electron.telegramLoginImportDesktop(opts || {});
+    }
+    throw new Error('Telegram login requires the TurboGrab desktop app');
+  },
+
+  async telegramCancelLogin(): Promise<void> {
+    const electron = getElectronAPI();
+    if (electron && electron.telegramCancelLogin) {
+      await electron.telegramCancelLogin();
+    }
+  },
+
+  async telegramLogout(): Promise<{ loggedOut: boolean }> {
+    const electron = getElectronAPI();
+    if (electron && electron.telegramLogout) {
+      return await electron.telegramLogout();
+    }
+    return { loggedOut: true };
+  },
+
+  async telegramListChats(): Promise<TelegramChatItem[]> {
+    const electron = getElectronAPI();
+    if (electron && electron.telegramListChats) {
+      const list = await electron.telegramListChats();
+      return Array.isArray(list) ? list : [];
+    }
+    return [];
+  },
+
+  onTelegramAuthStep(callback: (payload: TelegramAuthStepPayload) => void): () => void {
+    const electron = getElectronAPI();
+    if (electron && electron.onTelegramAuthStep) {
+      return electron.onTelegramAuthStep(callback);
+    }
+    return () => {};
+  },
+
+  onTelegramInstallProgress(callback: (payload: { phase: string; engine: string }) => void): () => void {
+    const electron = getElectronAPI();
+    if (electron && electron.onTelegramInstallProgress) {
+      return electron.onTelegramInstallProgress(callback);
+    }
+    return () => {};
+  },
 };

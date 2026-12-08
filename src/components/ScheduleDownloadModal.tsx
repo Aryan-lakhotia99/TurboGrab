@@ -1,7 +1,17 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { X, Calendar, Clock, Bell, AlertCircle } from 'lucide-react';
-import { DownloadItem, ScheduledTask } from '../types';
-import { api } from '../services/api';
+import { Clock, Bell, AlertCircle } from 'lucide-react';
+import { DownloadItem, ScheduledTask } from '@/types';
+import { api } from '@/services/api';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 
 interface ScheduleDownloadModalProps {
   isOpen: boolean;
@@ -16,10 +26,9 @@ export const ScheduleDownloadModal: React.FC<ScheduleDownloadModalProps> = ({
   onClose,
   downloads,
   onScheduled,
-  isDark = false,
 }) => {
   const pausedOrQueued = useMemo(
-    () => downloads.filter(d => d.status === 'paused' || d.status === 'queued'),
+    () => downloads.filter((d) => d.status === 'paused' || d.status === 'queued'),
     [downloads]
   );
 
@@ -37,7 +46,7 @@ export const ScheduleDownloadModal: React.FC<ScheduleDownloadModalProps> = ({
       setError(null);
       return;
     }
-    if (!selectedDownloadId || !pausedOrQueued.some(d => d.id === selectedDownloadId)) {
+    if (!selectedDownloadId || !pausedOrQueued.some((d) => d.id === selectedDownloadId)) {
       setSelectedDownloadId(pausedOrQueued[0]?.id || '');
     }
   }, [isOpen, pausedOrQueued, selectedDownloadId]);
@@ -47,7 +56,7 @@ export const ScheduleDownloadModal: React.FC<ScheduleDownloadModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const eligible = pausedOrQueued.find(d => d.id === selectedDownloadId);
+    const eligible = pausedOrQueued.find((d) => d.id === selectedDownloadId);
     if (!eligible) {
       setError('Please select a valid paused or queued download.');
       return;
@@ -79,7 +88,7 @@ export const ScheduleDownloadModal: React.FC<ScheduleDownloadModalProps> = ({
       stop_time: stopTimestamp,
       action_on_complete: actionOnComplete,
       status: 'pending',
-      created_at: Date.now()
+      created_at: Date.now(),
     };
 
     await api.addScheduledTask(task);
@@ -88,69 +97,39 @@ export const ScheduleDownloadModal: React.FC<ScheduleDownloadModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-      <div className={`w-full max-w-lg rounded-card border shadow-genesis-modal overflow-hidden animate-in fade-in zoom-in-95 duration-150 ${
-        isDark ? 'bg-gray-900 border-gray-800 text-gray-100' : 'bg-white border-genesis-border text-genesis-text-primary'
-      }`}>
-        {/* Header */}
-        <div className={`flex items-center justify-between px-6 py-4 border-b ${
-          isDark ? 'border-gray-800 bg-gray-950' : 'border-genesis-border bg-genesis-background'
-        }`}>
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-btn bg-genesis-primary flex items-center justify-center text-white">
-              <Calendar className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className={`font-display font-bold text-base ${isDark ? 'text-gray-100' : 'text-genesis-text-primary'}`}>
-                Schedule Download Task
-              </h2>
-              <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
-                Set exact start/stop times and post-transfer automation rules.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className={`p-1 rounded-btn transition-all ${
-              isDark ? 'text-gray-400 hover:text-gray-200 hover:bg-gray-800' : 'text-genesis-text-secondary hover:text-genesis-text-primary hover:bg-genesis-muted'
-            }`}
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Schedule Transfer</DialogTitle>
+          <DialogDescription>
+            Automate start/stop windows for paused or queued tasks.
+          </DialogDescription>
+        </DialogHeader>
 
-        {/* Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-3.5">
           {error && (
-            <div className={`flex items-center gap-2 p-3 rounded border text-xs ${
-              isDark ? 'bg-red-950/50 border-red-900 text-red-200' : 'bg-red-50 border-red-200 text-red-700'
-            }`}>
-              <AlertCircle className="h-4 w-4 shrink-0" />
+            <div className="flex items-center gap-2 p-2.5 rounded-md border border-red-500/30 bg-red-500/10 text-red-400 text-xs">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
           <div className="space-y-1.5">
-            <label className={`text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
-              Select Paused or Queued Download
+            <label className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+              Paused or Queued Download
             </label>
             {pausedOrQueued.length === 0 ? (
-              <div className={`p-3 rounded border text-xs ${
-                isDark ? 'bg-amber-950/40 border-amber-900 text-amber-200' : 'bg-amber-50 border-amber-200 text-amber-800'
-              }`}>
-                No paused or queued downloads found. Please add or pause a download first.
+              <div className="p-2.5 rounded-md border border-border bg-muted/40 text-xs text-muted-foreground">
+                No paused or queued tasks available.
               </div>
             ) : (
               <select
                 required
                 value={selectedDownloadId}
                 onChange={(e) => setSelectedDownloadId(e.target.value)}
-                className={`w-full px-3 py-2 text-xs rounded border outline-none focus:border-genesis-primary ${
-                  isDark ? 'border-gray-700 bg-gray-950 text-gray-100' : 'border-genesis-border bg-genesis-background'
-                }`}
+                className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none focus-visible:border-ring"
               >
-                {pausedOrQueued.map(d => (
+                {pausedOrQueued.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.filename} ({d.status})
                   </option>
@@ -161,88 +140,74 @@ export const ScheduleDownloadModal: React.FC<ScheduleDownloadModalProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <label className={`text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
-                Scheduled Start Time
+              <label className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                Start Time
               </label>
-              <input
+              <Input
                 required
                 type="datetime-local"
                 value={scheduleTime}
                 onChange={(e) => setScheduleTime(e.target.value)}
-                className={`w-full px-3 py-2 text-xs font-mono rounded border outline-none focus:border-genesis-primary ${
-                  isDark ? 'border-gray-700 bg-gray-950 text-gray-100' : 'border-genesis-border bg-genesis-background'
-                }`}
+                className="font-mono"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className={`text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
+              <label className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
                 Stop Time (Optional)
               </label>
-              <input
+              <Input
                 type="datetime-local"
                 value={stopTime}
                 onChange={(e) => setStopTime(e.target.value)}
-                className={`w-full px-3 py-2 text-xs font-mono rounded border outline-none focus:border-genesis-primary ${
-                  isDark ? 'border-gray-700 bg-gray-950 text-gray-100' : 'border-genesis-border bg-genesis-background'
-                }`}
+                className="font-mono"
               />
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className={`text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-gray-400' : 'text-genesis-text-secondary'}`}>
-              Action After Download Finishes
+            <label className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+              Completion Action
             </label>
             <div className="grid grid-cols-2 gap-2">
-              <label
+              <button
+                type="button"
                 onClick={() => setActionOnComplete('notify')}
-                className={`p-2.5 rounded border text-xs cursor-pointer flex items-center gap-2 ${
+                className={`p-2 rounded-md border text-xs flex items-center gap-2 transition-colors ${
                   actionOnComplete === 'notify'
-                    ? 'border-genesis-primary bg-indigo-50/50 dark:bg-indigo-950/40 font-semibold'
-                    : isDark ? 'border-gray-700' : 'border-genesis-border'
+                    ? 'border-primary bg-primary/10 text-foreground font-medium'
+                    : 'border-border bg-background text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <Bell className="h-4 w-4 text-genesis-primary" />
-                <span>Show Notification</span>
-              </label>
+                <Bell className="h-3.5 w-3.5 text-primary" />
+                <span>Notify</span>
+              </button>
 
-              <label
+              <button
+                type="button"
                 onClick={() => setActionOnComplete('none')}
-                className={`p-2.5 rounded border text-xs cursor-pointer flex items-center gap-2 ${
+                className={`p-2 rounded-md border text-xs flex items-center gap-2 transition-colors ${
                   actionOnComplete === 'none'
-                    ? 'border-genesis-primary bg-indigo-50/50 dark:bg-indigo-950/40 font-semibold'
-                    : isDark ? 'border-gray-700' : 'border-genesis-border'
+                    ? 'border-primary bg-primary/10 text-foreground font-medium'
+                    : 'border-border bg-background text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <Clock className="h-4 w-4 text-gray-500" />
-                <span>Do Nothing</span>
-              </label>
+                <Clock className="h-3.5 w-3.5" />
+                <span>None</span>
+              </button>
             </div>
           </div>
 
-          <div className={`flex items-center justify-end gap-3 pt-4 border-t ${isDark ? 'border-gray-800' : 'border-genesis-border'}`}>
-            <button
-              type="button"
-              onClick={onClose}
-              className={`px-4 py-2 text-xs font-medium rounded-btn border transition-all ${
-                isDark
-                  ? 'border-gray-700 bg-gray-800 text-gray-300 hover:bg-gray-700'
-                  : 'border-genesis-border bg-white text-genesis-text-secondary hover:text-genesis-text-primary hover:bg-genesis-muted'
-              }`}
-            >
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
               Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={pausedOrQueued.length === 0}
-              className="px-5 py-2 text-xs font-medium text-white bg-genesis-primary hover:bg-genesis-primary-hover rounded-btn shadow-sm transition-all disabled:opacity-50"
-            >
+            </Button>
+            <Button type="submit" disabled={pausedOrQueued.length === 0}>
               Confirm Schedule
-            </button>
-          </div>
+            </Button>
+          </DialogFooter>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 };

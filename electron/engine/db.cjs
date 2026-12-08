@@ -2,11 +2,9 @@ const path = require('path');
 const os = require('os');
 const fs = require('fs');
 const { DatabaseSync } = require('node:sqlite');
+const appPaths = require('./appPaths.cjs');
 
-const DATA_DIR = path.join(os.homedir(), '.turbograb');
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
+const DATA_DIR = appPaths.ensureDir(appPaths.getUserDataDir());
 
 const DB_PATH = path.join(DATA_DIR, 'turbograb.db');
 let db = null;
@@ -50,6 +48,7 @@ function initSchema() {
       user_agent TEXT,
       authorization TEXT,
       destination_folder TEXT,
+      telegram_opts TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       completed_at INTEGER
@@ -75,6 +74,7 @@ function initSchema() {
     { name: 'user_agent', def: 'TEXT' },
     { name: 'authorization', def: 'TEXT' },
     { name: 'destination_folder', def: 'TEXT' },
+    { name: 'telegram_opts', def: 'TEXT' },
     { name: 'updated_at', def: 'INTEGER DEFAULT 0' },
     { name: 'completed_at', def: 'INTEGER' },
   ];
@@ -198,7 +198,7 @@ function initSchema() {
 
   // Populate Default Settings if empty
   const defaultSettings = [
-    { key: 'theme', value: 'light' },
+    { key: 'theme', value: 'dark' },
     { key: 'default_download_folder', value: path.join(os.homedir(), 'Downloads') },
     { key: 'max_concurrent_downloads', value: '4' },
     { key: 'max_connections_per_task', value: '16' },
@@ -252,6 +252,9 @@ const dbApi = {
     return rows.map((r) => ({
       ...r,
       is_stream: !!r.is_stream,
+      telegram_opts: (() => {
+        try { return r.telegram_opts ? JSON.parse(r.telegram_opts) : null; } catch (_) { return null; }
+      })(),
       segments: segsByDownload.get(r.id) || []
     }));
   },
@@ -264,6 +267,9 @@ const dbApi = {
     return {
       ...row,
       is_stream: !!row.is_stream,
+      telegram_opts: (() => {
+        try { return row.telegram_opts ? JSON.parse(row.telegram_opts) : null; } catch (_) { return null; }
+      })(),
       segments: segRows.map(s => ({
         id: s.segment_id,
         start_byte: s.start_byte,
@@ -283,13 +289,13 @@ const dbApi = {
         id, url, filename, destination_path, total_bytes, downloaded_bytes,
         speed_bps, eta_seconds, status, category, is_stream, connections,
         mode, etag, last_modified, checksum_sha256, verified_hash, error_message,
-        retry_count, cookies, referrer, user_agent, authorization, destination_folder,
+        retry_count, cookies, referrer, user_agent, authorization, destination_folder, telegram_opts,
         created_at, updated_at, completed_at
       ) VALUES (
         @id, @url, @filename, @destination_path, @total_bytes, @downloaded_bytes,
         @speed_bps, @eta_seconds, @status, @category, @is_stream, @connections,
         @mode, @etag, @last_modified, @checksum_sha256, @verified_hash, @error_message,
-        @retry_count, @cookies, @referrer, @user_agent, @authorization, @destination_folder,
+        @retry_count, @cookies, @referrer, @user_agent, @authorization, @destination_folder, @telegram_opts,
         @created_at, @updated_at, @completed_at
       ) ON CONFLICT(id) DO UPDATE SET
         url = excluded.url,
@@ -314,6 +320,7 @@ const dbApi = {
         user_agent = excluded.user_agent,
         authorization = excluded.authorization,
         destination_folder = excluded.destination_folder,
+        telegram_opts = excluded.telegram_opts,
         updated_at = excluded.updated_at,
         completed_at = excluded.completed_at
     `);
@@ -345,6 +352,7 @@ const dbApi = {
         user_agent: item.user_agent || null,
         authorization: item.authorization || null,
         destination_folder: item.destination_folder || null,
+        telegram_opts: item.telegram_opts ? JSON.stringify(item.telegram_opts) : null,
         created_at: item.created_at || Date.now(),
         updated_at: Date.now(),
         completed_at: item.completed_at || null

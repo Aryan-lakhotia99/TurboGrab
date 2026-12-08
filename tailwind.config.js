@@ -8,46 +8,57 @@ export default {
   theme: {
     extend: {
       colors: {
-        genesis: {
-          primary: '#6366F1',
-          'primary-hover': '#4F46E5',
-          secondary: '#20970B',
-          'text-primary': '#0A0A0A',
-          'text-secondary': '#6B6B6B',
-          background: '#FAFAFA',
-          surface: '#FFFFFF',
-          border: '#E8E8EC',
-          muted: '#F4F4F6',
-          card: '#FFFFFF',
-          accent: '#4F46E5',
-          success: '#10B981',
-          warning: '#F59E0B',
-          danger: '#EF4444',
-        }
-      },
-      fontFamily: {
-        display: ['"General Sans"', 'sans-serif'],
-        body: ['"DM Sans"', 'sans-serif'],
-        mono: ['"JetBrains Mono"', 'monospace'],
+        border: "var(--border)",
+        input: "var(--input)",
+        ring: "var(--ring)",
+        background: "var(--background)",
+        foreground: "var(--foreground)",
+        primary: {
+          DEFAULT: "var(--primary)",
+          foreground: "var(--primary-foreground)",
+        },
+        secondary: {
+          DEFAULT: "var(--secondary)",
+          foreground: "var(--secondary-foreground)",
+        },
+        destructive: {
+          DEFAULT: "var(--destructive)",
+          foreground: "var(--destructive-foreground)",
+        },
+        muted: {
+          DEFAULT: "var(--muted)",
+          foreground: "var(--muted-foreground)",
+        },
+        accent: {
+          DEFAULT: "var(--accent)",
+          foreground: "var(--accent-foreground)",
+        },
+        popover: {
+          DEFAULT: "var(--popover)",
+          foreground: "var(--popover-foreground)",
+        },
+        card: {
+          DEFAULT: "var(--card)",
+          foreground: "var(--card-foreground)",
+        },
+        surface: {
+          base: "#09090B",
+          elevated: "#121215",
+          subtle: "#18181B",
+        },
       },
       borderRadius: {
-        'tag': '4px',
-        'btn': '6px',
-        'panel': '8px',
-        'card': '12px',
-        'pill': '9999px',
+        lg: "var(--radius)",
+        md: "calc(var(--radius) - 2px)",
+        sm: "calc(var(--radius) - 4px)",
       },
-      boxShadow: {
-        'genesis-flat': '0 0 0 1px #E8E8EC',
-        'genesis-hover': '0 8px 30px rgba(0, 0, 0, 0.08), 0 0 0 1px #E8E8EC',
-        'genesis-modal': '0 20px 50px rgba(0, 0, 0, 0.12), 0 0 0 1px #E8E8EC',
-      },
-      letterSpacing: {
-        'display': '-0.03em',
+      fontFamily: {
+        sans: ['"Geist Variable"', 'Inter', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'sans-serif'],
+        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
       },
       gridTemplateColumns: {
         '16': 'repeat(16, minmax(0, 1fr))',
-      }
+      },
     },
   },
   plugins: [],

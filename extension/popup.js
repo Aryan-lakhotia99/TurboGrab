@@ -37,13 +37,20 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  function formatEstimatedSize(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const units = ['B', 'KB', 'MB', 'GB'];
+    const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+    return `${(n / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+  }
+
   function setOnline(info) {
     connectionStatus.className = 'status-pill online';
     statusText.textContent = 'Connected';
-    if (engineInfo && info) {
-      const ver = info.version || '1.0.0';
-      const port = info.port || 48123;
-      engineInfo.textContent = `v${ver} • Port: ${port}`;
+    if (engineInfo) {
+      const port = (info && info.port) || 48123;
+      engineInfo.textContent = `127.0.0.1:${port}`;
     }
   }
 
@@ -52,7 +59,7 @@ document.addEventListener('DOMContentLoaded', () => {
     statusText.textContent = 'Disconnected';
     if (engineInfo) {
       const port = (info && info.port) || 48123;
-      engineInfo.textContent = `Port: ${port}`;
+      engineInfo.textContent = `127.0.0.1:${port}`;
     }
   }
 
@@ -85,14 +92,37 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function createQualityPill(label, quality, extraClass, titleText) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = extraClass ? `q-pill ${extraClass}` : 'q-pill';
-    btn.dataset.quality = quality;
-    btn.title = titleText;
-    btn.textContent = label;
-    return btn;
+  function dispatchStreamDownload(streamItem, quality, triggerBtn) {
+    const origText = triggerBtn.textContent;
+    triggerBtn.textContent = 'Sending...';
+    triggerBtn.disabled = true;
+
+    chrome.runtime.sendMessage({
+      type: 'START_DOWNLOAD',
+      payload: {
+        url: streamItem.url,
+        filename: streamItem.title || '',
+        referrer: streamItem.pageUrl || '',
+        quality: quality || 'best',
+        is_stream: true
+      }
+    }, (resp) => {
+      triggerBtn.disabled = false;
+      const ok = !chrome.runtime.lastError && resp && resp.success;
+      if (ok) {
+        triggerBtn.textContent = 'Sent';
+        showBanner(`Sent to TurboGrab (${String(quality || 'best').toUpperCase()})`, 'success');
+        setOnline();
+      } else {
+        triggerBtn.textContent = 'Retry';
+        const errMsg = (resp && resp.error) || 'Desktop bridge offline on 127.0.0.1:48123';
+        showBanner(errMsg, 'error');
+        if (!resp || !resp.isConnected) setOffline();
+      }
+      setTimeout(() => {
+        triggerBtn.textContent = origText;
+      }, 2000);
+    });
   }
 
   function renderStreams(streams) {
@@ -102,7 +132,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (streams.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'empty-state';
-      empty.textContent = 'No media streams detected on active tab.';
+      empty.textContent = 'No downloadable streams detected on this tab.';
       streamsList.appendChild(empty);
       return;
     }
@@ -110,6 +140,9 @@ document.addEventListener('DOMContentLoaded', () => {
     streams.forEach((s) => {
       const item = document.createElement('div');
       item.className = 'stream-item';
+
+      const topRow = document.createElement('div');
+      topRow.className = 'stream-top';
 
       const infoDiv = document.createElement('div');
       infoDiv.className = 'stream-info';
@@ -120,92 +153,72 @@ document.addEventListener('DOMContentLoaded', () => {
       nameSpan.title = s.url || displayName;
       nameSpan.textContent = displayName;
 
-      const metaSpan = document.createElement('span');
+      const metaSpan = document.createElement('div');
       metaSpan.className = 'stream-meta';
 
-      const formatSpan = document.createElement('span');
-      formatSpan.textContent = s.format || 'Stream';
+      const formatText = document.createElement('span');
+      formatText.textContent = s.format || 'Stream';
+      metaSpan.appendChild(formatText);
 
-      const sepSpan = document.createElement('span');
-      sepSpan.textContent = '•';
+      const estSize = formatEstimatedSize(s.size || s.contentLength);
+      if (estSize) {
+        const dot = document.createElement('span');
+        dot.textContent = '·';
+        const sizeSpan = document.createElement('span');
+        sizeSpan.textContent = estSize;
+        metaSpan.appendChild(dot);
+        metaSpan.appendChild(sizeSpan);
+      }
 
-      const resSpan = document.createElement('span');
-      resSpan.textContent = s.maxQualityLabel ? `Max: ${s.maxQualityLabel}` : (s.resolution || 'Stream');
-
-      metaSpan.appendChild(formatSpan);
-      metaSpan.appendChild(sepSpan);
-      metaSpan.appendChild(resSpan);
       infoDiv.appendChild(nameSpan);
       infoDiv.appendChild(metaSpan);
+
+      const badge = document.createElement('span');
+      badge.className = 'format-badge';
+      badge.textContent = s.maxQualityLabel || s.resolution || (s.format ? s.format.toUpperCase() : 'HLS');
+
+      topRow.appendChild(infoDiv);
+      topRow.appendChild(badge);
+
+      const actionRow = document.createElement('div');
+      actionRow.className = 'stream-actions';
 
       const qualitiesDiv = document.createElement('div');
       qualitiesDiv.className = 'stream-qualities';
 
-      function getTierPillClass(fmt) {
-        if (fmt.isAudio || fmt.value === 'audio') return 'q-audio-pill';
-        if (fmt.height >= 2160) return 'q-4k';
-        if (fmt.height >= 1440) return 'q-2k';
-        if (fmt.height >= 720) return 'q-1080';
-        if (fmt.height >= 480) return 'q-480';
-        return 'q-360';
-      }
+      let selectedQuality = 'best';
+
+      const sendBtn = document.createElement('button');
+      sendBtn.type = 'button';
+      sendBtn.className = 'btn-send';
+      sendBtn.textContent = 'Send to TurboGrab';
+      sendBtn.addEventListener('click', () => {
+        dispatchStreamDownload(s, selectedQuality, sendBtn);
+      });
 
       function populateStreamPills(formatsList) {
         qualitiesDiv.textContent = '';
         const list = Array.isArray(formatsList) && formatsList.length > 0
-          ? formatsList
+          ? formatsList.slice(0, 4)
           : [
-              { value: 'best', badge: 'Best', label: 'Best Available Quality', height: 0, isAudio: false },
-              { value: 'audio', badge: 'MP3', label: 'Audio Track (.mp3)', height: 0, isAudio: true }
+              { value: 'best', badge: 'Best', label: 'Best Available Quality' },
+              { value: 'audio', badge: 'MP3', label: 'Audio Track Only' }
             ];
 
-        list.forEach((fmt) => {
-          const pill = createQualityPill(
-            fmt.badge || fmt.value,
-            fmt.value,
-            getTierPillClass(fmt),
-            `Download ${fmt.label || fmt.value}`
-          );
-          pill.addEventListener('click', () => {
-            const qual = pill.dataset.quality;
-            const origText = pill.textContent;
-            pill.textContent = '...';
-            pill.style.opacity = '0.7';
-            pill.disabled = true;
+        selectedQuality = list[0].value;
 
-            chrome.runtime.sendMessage({
-              type: 'START_DOWNLOAD',
-              payload: {
-                url: s.url,
-                filename: s.title || '',
-                referrer: s.pageUrl || '',
-                quality: qual,
-                is_stream: true
-              }
-            }, (resp) => {
-              pill.disabled = false;
-              pill.style.opacity = '1';
-              const ok = !chrome.runtime.lastError && resp && resp.success;
-              if (ok) {
-                pill.textContent = '✓';
-                pill.style.backgroundColor = '#10B981';
-                pill.style.color = '#FFFFFF';
-                showBanner(`Stream sent to TurboGrab (${origText})`, 'success');
-                setOnline();
-              } else {
-                pill.textContent = '✕';
-                pill.style.backgroundColor = '#EF4444';
-                pill.style.color = '#FFFFFF';
-                const errMsg = (resp && resp.error) || 'TurboGrab Desktop is offline on 127.0.0.1:48123';
-                showBanner(errMsg, 'error');
-                if (!resp || !resp.isConnected) setOffline();
-              }
-              setTimeout(() => {
-                pill.textContent = origText;
-                pill.style.backgroundColor = '';
-                pill.style.color = '';
-              }, 2500);
-            });
+        list.forEach((fmt, idx) => {
+          const pill = document.createElement('button');
+          pill.type = 'button';
+          pill.className = idx === 0 ? 'q-pill selected' : 'q-pill';
+          pill.dataset.quality = fmt.value;
+          pill.title = fmt.label || fmt.value;
+          pill.textContent = fmt.badge || fmt.value;
+
+          pill.addEventListener('click', () => {
+            selectedQuality = fmt.value;
+            qualitiesDiv.querySelectorAll('.q-pill').forEach((el) => el.classList.remove('selected'));
+            pill.classList.add('selected');
           });
           qualitiesDiv.appendChild(pill);
         });
@@ -220,16 +233,19 @@ document.addEventListener('DOMContentLoaded', () => {
           chrome.runtime.sendMessage({ type: 'PROBE_FORMATS', url: s.url, referrer: s.pageUrl || '', tabId: s.tabId }, (probeRes) => {
             if (!chrome.runtime.lastError && probeRes && probeRes.success && Array.isArray(probeRes.formats) && probeRes.formats.length > 0) {
               if (probeRes.title) nameSpan.textContent = probeRes.title;
-              if (probeRes.isAudioOnly) formatSpan.textContent = 'Audio Only (.m3u8)';
-              if (probeRes.maxQualityLabel) resSpan.textContent = `Max: ${probeRes.maxQualityLabel}`;
+              if (probeRes.isAudioOnly) formatText.textContent = 'Audio (.m3u8)';
+              if (probeRes.maxQualityLabel) badge.textContent = probeRes.maxQualityLabel;
               populateStreamPills(probeRes.formats);
             }
           });
         }
       }
 
-      item.appendChild(infoDiv);
-      item.appendChild(qualitiesDiv);
+      actionRow.appendChild(qualitiesDiv);
+      actionRow.appendChild(sendBtn);
+
+      item.appendChild(topRow);
+      item.appendChild(actionRow);
       streamsList.appendChild(item);
     });
   }
@@ -259,7 +275,7 @@ document.addEventListener('DOMContentLoaded', () => {
           probeRes.formats.forEach((fmt, idx) => {
             const opt = document.createElement('option');
             opt.value = fmt.value;
-            opt.textContent = fmt.label || fmt.badge || fmt.value;
+            opt.textContent = fmt.badge || fmt.label || fmt.value;
             if (idx === 0) opt.selected = true;
             manualQuality.appendChild(opt);
           });
@@ -294,7 +310,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    const selectedQual = manualQuality ? manualQuality.value : '1080p';
+    const selectedQual = manualQuality ? manualQuality.value : 'best';
     sendManualBtn.textContent = 'Sending...';
     sendManualBtn.disabled = true;
 
@@ -318,9 +334,9 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!chrome.runtime.lastError && resp && resp.success) {
         manualUrl.value = '';
         setOnline();
-        showBanner(`Dispatched to TurboGrab (${selectedQual.toUpperCase()})!`, 'success');
+        showBanner(`Sent to TurboGrab (${selectedQual.toUpperCase()})`, 'success');
       } else {
-        const errMsg = (resp && resp.error) || 'Desktop Host is offline! Ensure TurboGrab is running on 127.0.0.1:48123.';
+        const errMsg = (resp && resp.error) || 'Desktop bridge offline on 127.0.0.1:48123.';
         showBanner(errMsg, 'error');
         if (!resp || !resp.isConnected) setOffline();
       }
@@ -337,10 +353,10 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       if (res.isConnected) {
         setOnline(res.bridgeInfo || { port: res.port });
-        showBanner('Connected to TurboGrab Desktop!', 'success');
+        showBanner('Connected to TurboGrab Desktop', 'success');
       } else {
         setOffline(res.bridgeInfo || { port: res.port });
-        showBanner('Desktop Host is offline on 127.0.0.1:48123.', 'error');
+        showBanner('Desktop bridge offline on 127.0.0.1:48123.', 'error');
       }
     });
   });

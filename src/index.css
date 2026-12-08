@@ -1,3 +1,4 @@
+@import "@fontsource-variable/geist";
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -6,33 +7,71 @@
   .grid-cols-16 {
     grid-template-columns: repeat(16, minmax(0, 1fr));
   }
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
 }
 
-/* Genesis Design System root typography & transitions */
-:root {
-  font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  color-scheme: light;
+@layer base {
+  :root {
+    color-scheme: light;
+    --background: #FAFAFA;
+    --foreground: #09090B;
+    --card: #FFFFFF;
+    --card-foreground: #09090B;
+    --popover: #FFFFFF;
+    --popover-foreground: #09090B;
+    --primary: #0EA5E9;
+    --primary-foreground: #FFFFFF;
+    --secondary: #F4F4F5;
+    --secondary-foreground: #18181B;
+    --muted: #F4F4F5;
+    --muted-foreground: #71717A;
+    --accent: #F4F4F5;
+    --accent-foreground: #09090B;
+    --destructive: #EF4444;
+    --destructive-foreground: #FFFFFF;
+    --border: #E4E4E7;
+    --input: #E4E4E7;
+    --ring: #0EA5E9;
+    --radius: 0.5rem;
+  }
+
+  .dark {
+    color-scheme: dark;
+    --background: #09090B;
+    --foreground: #FAFAFA;
+    --card: #121215;
+    --card-foreground: #FAFAFA;
+    --popover: #121215;
+    --popover-foreground: #FAFAFA;
+    --primary: #0EA5E9;
+    --primary-foreground: #FFFFFF;
+    --secondary: #18181B;
+    --secondary-foreground: #FAFAFA;
+    --muted: #18181B;
+    --muted-foreground: #A1A1AA;
+    --accent: #18181B;
+    --accent-foreground: #FAFAFA;
+    --destructive: #EF4444;
+    --destructive-foreground: #FFFFFF;
+    --border: rgba(39, 39, 42, 0.85);
+    --input: rgba(39, 39, 42, 0.9);
+    --ring: #0EA5E9;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    @apply bg-background text-foreground font-sans antialiased;
+  }
 }
 
-html.dark {
-  color-scheme: dark;
-}
-
-body {
-  margin: 0;
-  padding: 0;
-  background-color: #FAFAFA;
-  color: #0A0A0A;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
-html.dark body {
-  background-color: #030712;
-  color: #F3F4F6;
-}
-
-/* Custom scrollbars */
+/* Native minimal scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -43,10 +82,10 @@ html.dark body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #E8E8EC;
+  background: rgba(113, 113, 122, 0.25);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #C4C4C8;
+  background: rgba(113, 113, 122, 0.45);
 }

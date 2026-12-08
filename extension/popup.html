@@ -3,67 +3,85 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TurboGrab Hub</title>
+  <title>TurboGrab</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <div class="header">
-    <div class="brand">
-      <svg class="logo-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-      </svg>
-      <span class="brand-name">TurboGrab</span>
-      <span class="version-tag">v1.0</span>
+  <div class="shell">
+    <!-- Header -->
+    <header class="header">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+          </svg>
+        </span>
+        <span class="brand-name">TurboGrab</span>
+        <span class="version-tag">v1.1</span>
+      </div>
+
+      <div id="connectionStatus" class="status-pill offline">
+        <span class="status-dot"></span>
+        <span id="statusText">Disconnected</span>
+      </div>
+    </header>
+
+    <!-- Status Notice -->
+    <div id="statusBanner" class="status-banner hidden" role="status" aria-live="polite">
+      <span id="bannerText"></span>
+      <button id="bannerClose" class="banner-close" type="button" aria-label="Dismiss">&times;</button>
     </div>
-    <div id="connectionStatus" class="status-pill offline">
-      <span class="status-dot"></span>
-      <span id="statusText">Desktop Offline</span>
+
+    <!-- Auto Intercept Switch Row -->
+    <div class="control-row">
+      <div class="control-meta">
+        <span class="control-label">Auto-Intercept Downloads</span>
+        <span class="control-sub">Capture browser links & media streams</span>
+      </div>
+      <label class="switch" aria-label="Toggle automatic interception">
+        <input type="checkbox" id="autoInterceptToggle" checked>
+        <span class="slider"></span>
+      </label>
     </div>
-  </div>
 
-  <div id="statusBanner" class="status-banner hidden" role="status" aria-live="polite">
-    <span id="bannerText"></span>
-    <button id="bannerClose" class="banner-close" type="button" aria-label="Dismiss">&times;</button>
-  </div>
+    <!-- Sniffed Media Section -->
+    <section class="streams-section">
+      <div class="section-header">
+        <span class="section-title">Detected Media</span>
+        <span id="streamCount" class="count-pill">0</span>
+      </div>
 
-  <div class="control-row">
-    <span class="control-label">Automatic Interception</span>
-    <label class="switch">
-      <input type="checkbox" id="autoInterceptToggle" checked>
-      <span class="slider"></span>
-    </label>
-  </div>
+      <div id="streamsList" class="streams-list">
+        <div class="empty-state">No downloadable streams detected on this tab.</div>
+      </div>
+    </section>
 
-  <div class="section-title">Manual Acceleration</div>
-  <div class="input-group">
-    <input type="url" id="manualUrl" placeholder="Paste direct download or YouTube/stream link..." />
-    <select id="manualQuality" class="quality-select" title="Target Video Quality (High to Low)">
-      <option value="best" selected>Auto (Best Available)</option>
-      <option value="2160p">4K Ultra HD (2160p)</option>
-      <option value="1440p">2K Quad HD (1440p)</option>
-      <option value="1080p">1080p Full HD</option>
-      <option value="720p">720p HD</option>
-      <option value="480p">480p SD</option>
-      <option value="360p">360p</option>
-      <option value="240p">240p</option>
-      <option value="144p">144p</option>
-      <option value="audio">Audio Track (MP3)</option>
-    </select>
-    <button id="sendManualBtn" class="btn-primary">Grab</button>
-  </div>
+    <!-- Quick Manual URL Bar -->
+    <section class="manual-section">
+      <div class="section-header">
+        <span class="section-title">Quick Capture</span>
+      </div>
+      <div class="input-group">
+        <input type="url" id="manualUrl" placeholder="Paste HTTP/HTTPS or .m3u8 URL..." autocomplete="off" />
+        <select id="manualQuality" class="quality-select" title="Target Quality">
+          <option value="best" selected>Auto</option>
+          <option value="2160p">2160p</option>
+          <option value="1440p">1440p</option>
+          <option value="1080p">1080p</option>
+          <option value="720p">720p</option>
+          <option value="480p">480p</option>
+          <option value="360p">360p</option>
+          <option value="audio">Audio</option>
+        </select>
+        <button id="sendManualBtn" class="btn-primary" type="button">Grab</button>
+      </div>
+    </section>
 
-  <div class="section-title-row">
-    <span class="section-title">Sniffed Tab Streams</span>
-    <span id="streamCount" class="badge">0</span>
-  </div>
-
-  <div id="streamsList" class="streams-list">
-    <div class="empty-state">No media streams detected on active tab.</div>
-  </div>
-
-  <div class="footer">
-    <button id="reconnectBtn" class="btn-link" type="button">Reconnect Desktop Host</button>
-    <span id="engineInfo" class="ws-info">Port: 48123</span>
+    <!-- Footer -->
+    <footer class="footer">
+      <button id="reconnectBtn" class="btn-link" type="button">Reconnect Bridge</button>
+      <span id="engineInfo" class="ws-info">127.0.0.1:48123</span>
+    </footer>
   </div>
 
   <script src="popup.js"></script>

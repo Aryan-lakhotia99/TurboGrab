@@ -1,10 +1,15 @@
+import path from 'node:path'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// https://vitejs.dev/config/
 export default defineConfig({
   base: './',
   plugins: [react()],
+  resolve: {
+    alias: {
+      '@': path.resolve(import.meta.dirname, './src'),
+    },
+  },
   clearScreen: false,
   server: {
     port: 1420,
@@ -18,8 +23,6 @@ export default defineConfig({
     target: process.env.TAURI_ENV_PLATFORM
       ? (process.env.TAURI_ENV_PLATFORM === 'windows' ? 'chrome105' : 'safari14')
       : 'chrome120',
-    // Vite 8 (rolldown) pipeline: 'oxc' is the native minifier.
-    // 'esbuild' is deprecated in Vite 8 and requires the esbuild package separately.
     minify: !process.env.TAURI_ENV_DEBUG ? 'oxc' : false,
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
   }
