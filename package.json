@@ -1,6 +1,6 @@
 {
   "name": "turbograb",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "TurboEXE 1.1 — open-source, privacy-first Windows download accelerator with a 16-connection parallel HTTP Range engine, Electron desktop workstation, and Chromium/Firefox browser extension.",
   "author": "TurboEXE Contributors",
   "license": "MIT",
@@ -94,7 +94,7 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "TurboGrab",
-      "uninstallDisplayName": "TurboGrab 1.1.0",
+      "uninstallDisplayName": "TurboGrab 1.2.0",
       "artifactName": "TurboGrab-Setup-${version}.${ext}"
     },
     "portable": {

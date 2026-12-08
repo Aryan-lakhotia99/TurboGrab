@@ -10,21 +10,44 @@ permissions:
 
 jobs:
   release:
-    name: Publish TurboEXE Windows Release
+    name: Build & Publish TurboGrab Windows Release
     runs-on: windows-latest
     steps:
-      - name: Checkout repository with LFS binaries
+      - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          lfs: true
 
-      - name: Verify release artifacts
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run verification tests
+        run: |
+          npm test
+          node tests/external_engines.test.cjs
+
+      - name: Build production frontend & Windows executables
+        run: |
+          npm run build
+          npx electron-builder --win --publish never
+
+      - name: Package browser extension & verify release artifacts
         shell: pwsh
         run: |
-          $exe = Get-Item "Downloads/TurboEXE Setup 1.1.0.exe" -ErrorAction Stop
-          if ($exe.Length -lt 1000000) { throw "Installer appears to be an LFS pointer ($($exe.Length) bytes)" }
-          $zip = Get-Item "Downloads/TurboEXE-Browser-Extension-v1.1.0.zip" -ErrorAction Stop
-          if ($zip.Length -lt 1000) { throw "Extension zip invalid ($($zip.Length) bytes)" }
+          $pkg = Get-Content "package.json" -Raw | ConvertFrom-Json
+          $ver = $pkg.version
+          $setup = Get-Item "release/TurboGrab-Setup-$ver.exe" -ErrorAction Stop
+          $portable = Get-Item "release/TurboGrab-Portable-$ver.exe" -ErrorAction Stop
+          if ($setup.Length -lt 10000000) { throw "Installer size invalid ($($setup.Length) bytes)" }
+          if ($portable.Length -lt 10000000) { throw "Portable size invalid ($($portable.Length) bytes)" }
+          $extZipPath = "release/TurboGrab-Browser-Extension-$ver.zip"
+          Compress-Archive -Path "extension/*" -DestinationPath $extZipPath -Force
+          $extZip = Get-Item $extZipPath -ErrorAction Stop
+          if ($extZip.Length -lt 1000) { throw "Extension archive invalid ($($extZip.Length) bytes)" }
 
       - name: Publish GitHub Release
         shell: pwsh
@@ -32,23 +55,35 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:GITHUB_REF_NAME
-          $exeHash = (Get-FileHash "Downloads/TurboEXE Setup 1.1.0.exe" -Algorithm SHA256).Hash
-          $zipHash = (Get-FileHash "Downloads/TurboEXE-Browser-Extension-v1.1.0.zip" -Algorithm SHA256).Hash
+          $pkg = Get-Content "package.json" -Raw | ConvertFrom-Json
+          $ver = $pkg.version
+          $setupPath = "release/TurboGrab-Setup-$ver.exe"
+          $portablePath = "release/TurboGrab-Portable-$ver.exe"
+          $extZipPath = "release/TurboGrab-Browser-Extension-$ver.zip"
+
+          $setupHash = (Get-FileHash $setupPath -Algorithm SHA256).Hash
+          $portableHash = (Get-FileHash $portablePath -Algorithm SHA256).Hash
+          $extHash = (Get-FileHash $extZipPath -Algorithm SHA256).Hash
+
           $notes = @(
-            "## TurboEXE $tag (Windows 10 / 11 x64)",
+            "## TurboGrab $tag (Windows 10 / 11 x64)",
             "",
-            "- Windows-only release combining all download engine, pause/resume, HLS stream quality, scheduler, UI, and browser extension fixes.",
+            "- **Telegram Engine (`tdl`)**: High-speed 1:1 thread/pool transfer (`-t 8 -l 1 --pool 8`), live `~ETA` & batch byte progress tracking past 13 MB, `.tmp` resume preservation across pauses, and automatic 90s stall/EOF/lock recovery.",
+            "- **YouTube Engine (`yt-dlp`)**: Integrated playlist/Shorts/video quality & audio extraction workflows with clean progress mapping.",
+            "- **Multi-Segment HTTP & HLS Engine**: 16-connection parallel HTTP Range acceleration and resilient pause/resume.",
+            "- **Desktop & Extension UI**: Modernized React + Tailwind + shadcn workstation UI and polished Chromium/Edge/Firefox companion extension.",
             "",
             "### Package Checksums (SHA-256)",
-            "- ``TurboEXE Setup 1.1.0.exe``: ``$exeHash``",
-            "- ``TurboEXE-Browser-Extension-v1.1.0.zip``: ``$zipHash``"
+            "- ``TurboGrab-Setup-$ver.exe``: ``$setupHash``",
+            "- ``TurboGrab-Portable-$ver.exe``: ``$portableHash``",
+            "- ``TurboGrab-Browser-Extension-$ver.zip``: ``$extHash``"
           ) -join "`n"
           Set-Content -Path "RELEASE_NOTES.md" -Value $notes -Encoding utf8
 
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag "Downloads/TurboEXE Setup 1.1.0.exe" "Downloads/TurboEXE-Browser-Extension-v1.1.0.zip" --clobber
-            gh release edit $tag --title "TurboEXE $tag (Windows)" --notes-file "RELEASE_NOTES.md" --latest
+            gh release upload $tag $setupPath $portablePath $extZipPath --clobber
+            gh release edit $tag --title "TurboGrab $tag (Windows x64)" --notes-file "RELEASE_NOTES.md" --latest
           } else {
-            gh release create $tag "Downloads/TurboEXE Setup 1.1.0.exe" "Downloads/TurboEXE-Browser-Extension-v1.1.0.zip" --title "TurboEXE $tag (Windows)" --notes-file "RELEASE_NOTES.md" --latest
+            gh release create $tag $setupPath $portablePath $extZipPath --title "TurboGrab $tag (Windows x64)" --notes-file "RELEASE_NOTES.md" --latest
           }
