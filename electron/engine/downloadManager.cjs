@@ -17,6 +17,24 @@ if (!fs.existsSync(DOWNLOAD_DIR)) fs.mkdirSync(DOWNLOAD_DIR, { recursive: true }
 
 const DEFAULT_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
 const WINDOWS_RESERVED_RE = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
+const MAX_FORMAT_PROBE_CACHE = 100;
+const FORMAT_PROBE_TTL_MS = 120000;
+
+function sanitizeHeaderValue(val) {
+  if (typeof val !== 'string') return '';
+  return val.replace(/[\r\n\0]/g, '').trim();
+}
+
+function isValidHttpUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  if (/[\x00-\x1f\x7f]/.test(rawUrl)) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch (_) {
+    return false;
+  }
+}
 
 function isYouTubeUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return false;
@@ -153,7 +171,9 @@ function buildHeadersForTarget(targetUrl, initialUrl, baseHeaders, extraHeaders 
   }
 
   for (const [k, v] of Object.entries(extraHeaders || {})) {
-    if (v !== undefined && v !== null) out[k] = v;
+    if (v !== undefined && v !== null) {
+      out[k] = typeof v === 'string' ? sanitizeHeaderValue(v) : v;
+    }
   }
   return out;
 }
@@ -783,7 +803,20 @@ class DownloadManager {
       };
     }
 
-    this.formatProbeCache.set(url, { ts: Date.now(), data: result });
+    if (!hasCustomAuth) {
+      const now = Date.now();
+      for (const [k, entry] of this.formatProbeCache.entries()) {
+        if (!entry || (now - entry.ts) >= FORMAT_PROBE_TTL_MS) {
+          this.formatProbeCache.delete(k);
+        }
+      }
+      while (this.formatProbeCache.size >= MAX_FORMAT_PROBE_CACHE) {
+        const oldestKey = this.formatProbeCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.formatProbeCache.delete(oldestKey);
+      }
+      this.formatProbeCache.set(url, { ts: now, data: result });
+    }
     return result;
   }
 
@@ -925,19 +958,43 @@ class DownloadManager {
       destPath = path.join(targetFolder, safeFile);
     }
 
-    let counter = 1;
-    while (fs.existsSync(destPath) || fs.existsSync(`${destPath}.part`)) {
-      const existingTask = Array.from(this.downloads.values()).find(
-        d => d.destination_path === destPath
-      );
-      if (
-        existingTask &&
-        (existingTask.id === currentTaskId || existingTask.status === 'paused')
-      ) {
-        break;
+    const normalizePathKey = (p) => (process.platform === 'win32' ? String(p).toLowerCase() : String(p));
+    const activeClaimStates = new Set(['pending', 'probing', 'queued', 'downloading', 'demuxing', 'merging', 'waiting']);
+    const isClaimedByOtherTask = (candidatePath) => {
+      const targetKey = normalizePathKey(candidatePath);
+      for (const d of this.downloads.values()) {
+        if (!d || d.id === currentTaskId) continue;
+        if (!d.destination_path || normalizePathKey(d.destination_path) !== targetKey) continue;
+        if (activeClaimStates.has(d.status)) return true;
+        if (d.status === 'paused' && (fs.existsSync(d.destination_path) || fs.existsSync(`${d.destination_path}.part`))) {
+          return true;
+        }
       }
-      destPath = path.join(targetFolder, `${baseName} (${counter})${ext}`);
-      counter++;
+      return false;
+    };
+
+    let counter = 1;
+    while (true) {
+      if (isClaimedByOtherTask(destPath)) {
+        destPath = path.join(targetFolder, `${baseName} (${counter})${ext}`);
+        counter++;
+        continue;
+      }
+      if (fs.existsSync(destPath) || fs.existsSync(`${destPath}.part`)) {
+        const existingTask = currentTaskId ? this.downloads.get(currentTaskId) : null;
+        if (
+          existingTask &&
+          existingTask.destination_path &&
+          normalizePathKey(existingTask.destination_path) === normalizePathKey(destPath) &&
+          existingTask.status === 'paused'
+        ) {
+          break;
+        }
+        destPath = path.join(targetFolder, `${baseName} (${counter})${ext}`);
+        counter++;
+        continue;
+      }
+      break;
     }
 
     return {
@@ -948,6 +1005,9 @@ class DownloadManager {
   }
 
   async startDownload(params) {
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('Invalid download parameters');
+    }
     let {
       url,
       filename,
@@ -963,6 +1023,29 @@ class DownloadManager {
       checksum_sha256,
       quality
     } = params;
+
+    if (typeof url !== 'string' || !url.trim()) {
+      throw new Error('Invalid download URL: missing URL');
+    }
+    url = url.trim();
+    if (typeof referrer === 'string') referrer = sanitizeHeaderValue(referrer);
+    else referrer = '';
+    if (typeof cookies === 'string') cookies = sanitizeHeaderValue(cookies);
+    else cookies = '';
+    if (typeof user_agent === 'string') user_agent = sanitizeHeaderValue(user_agent) || DEFAULT_USER_AGENT;
+    else user_agent = DEFAULT_USER_AGENT;
+    if (typeof authorization === 'string') authorization = sanitizeHeaderValue(authorization) || null;
+    else authorization = null;
+    if (typeof filename !== 'string') filename = '';
+    if (typeof destination_folder !== 'string' || !destination_folder.trim()) destination_folder = null;
+    if (typeof destination_path !== 'string' || !destination_path.trim()) destination_path = null;
+
+    if ((url.startsWith('blob:') || isGoogleVideoPlaybackUrl(url)) && referrer) {
+      url = referrer;
+    }
+    if (!isValidHttpUrl(url)) {
+      throw new Error('Invalid download URL: only valid http:// and https:// URLs without control characters are supported');
+    }
 
     // Deduplication check: respect duplicate_detection setting
     let dupDetectionEnabled = true;

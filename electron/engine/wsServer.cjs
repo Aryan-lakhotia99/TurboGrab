@@ -104,8 +104,18 @@ function extractRequestToken(req, bodyObj) {
   return '';
 }
 
+function sanitizeHeaderValue(val) {
+  if (typeof val !== 'string') return '';
+  return val.replace(/[\r\n\0]/g, '').trim();
+}
+
+function isPlainObject(val) {
+  return Boolean(val && typeof val === 'object' && !Array.isArray(val));
+}
+
 function isValidHttpUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return false;
+  if (/[\x00-\x1f\x7f]/.test(rawUrl)) return false;
   try {
     const parsed = new URL(rawUrl.trim());
     return parsed.protocol === 'http:' || parsed.protocol === 'https:';
@@ -132,25 +142,30 @@ function getHealthPayload() {
 }
 
 function normalizeDownloadPayload(raw, command, type) {
+  const safeName = typeof raw.filename === 'string' && raw.filename.trim()
+    ? raw.filename.trim()
+    : (typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : undefined);
+  const rawConns = Number(raw.connections);
+  const safeConns = Number.isFinite(rawConns) && rawConns >= 1 && rawConns <= 32 ? Math.round(rawConns) : 16;
   return {
     url: typeof raw.url === 'string' ? raw.url.trim() : '',
-    filename: raw.filename || raw.title || undefined,
-    filesize: Number(raw.filesize ?? raw.fileSize ?? 0) || 0,
-    referrer: raw.referrer || '',
-    cookies: raw.cookies || '',
-    user_agent: raw.user_agent || raw.userAgent || undefined,
-    authorization: raw.authorization || raw.Authorization || undefined,
+    filename: safeName,
+    filesize: Math.max(0, Number(raw.filesize ?? raw.fileSize ?? 0) || 0),
+    referrer: sanitizeHeaderValue(raw.referrer),
+    cookies: sanitizeHeaderValue(raw.cookies),
+    user_agent: sanitizeHeaderValue(raw.user_agent || raw.userAgent) || undefined,
+    authorization: sanitizeHeaderValue(raw.authorization || raw.Authorization) || undefined,
     is_stream: Boolean(command === 'start_stream' || raw.is_stream || raw.isStream),
-    connections: raw.connections || 16,
-    mode: raw.mode || 'smart',
-    quality: raw.quality || '1080p',
-    destination_folder: raw.destination_folder || undefined,
+    connections: safeConns,
+    mode: typeof raw.mode === 'string' ? raw.mode : 'smart',
+    quality: typeof raw.quality === 'string' ? raw.quality : '1080p',
+    destination_folder: typeof raw.destination_folder === 'string' ? raw.destination_folder : undefined,
     action: command || type || 'start_download'
   };
 }
 
 async function handleMessage(data) {
-  if (!data || typeof data !== 'object') {
+  if (!isPlainObject(data)) {
     return { version: 1, success: false, status: 'error', error: 'Invalid message payload', httpStatus: 400 };
   }
 
@@ -171,7 +186,7 @@ async function handleMessage(data) {
 
   // Sync allowed bridge setting (extension <-> desktop)
   if (command === 'set_setting' || type === 'SET_SETTING') {
-    const rawPayload = (payload && typeof payload === 'object') ? payload : data;
+    const rawPayload = isPlainObject(payload) ? payload : data;
     const key = typeof rawPayload.key === 'string' ? rawPayload.key.trim() : '';
     if (key !== 'auto_intercept_browser') {
       return {
@@ -198,8 +213,8 @@ async function handleMessage(data) {
 
   // START / INTERCEPT DOWNLOAD
   if (command === 'intercept_download' || command === 'start_download' || command === 'start_stream' || type === 'ADD_DOWNLOAD') {
-    const rawPayload = (payload && typeof payload === 'object') ? payload : data;
-    if (!rawPayload.url) {
+    const rawPayload = isPlainObject(payload) ? payload : (payload === undefined ? data : null);
+    if (!rawPayload || !rawPayload.url) {
       return {
         version: 1,
         success: false,
@@ -354,26 +369,26 @@ async function handleMessage(data) {
 
   // CONTROLS (Pause, Resume, Cancel)
   if (command === 'pause_download' || type === 'PAUSE_DOWNLOAD') {
-    if (!payload || !payload.id) {
+    if (!isPlainObject(payload) || typeof payload.id !== 'string' || !payload.id.trim()) {
       return { version: 1, success: false, status: 'error', error: 'Missing download id', httpStatus: 400, requestId };
     }
-    downloadManager.pauseDownload(payload.id);
+    downloadManager.pauseDownload(payload.id.trim());
     return { version: 1, success: true, status: 'accepted', requestId };
   }
 
   if (command === 'resume_download' || type === 'RESUME_DOWNLOAD') {
-    if (!payload || !payload.id) {
+    if (!isPlainObject(payload) || typeof payload.id !== 'string' || !payload.id.trim()) {
       return { version: 1, success: false, status: 'error', error: 'Missing download id', httpStatus: 400, requestId };
     }
-    downloadManager.resumeDownload(payload.id);
+    downloadManager.resumeDownload(payload.id.trim());
     return { version: 1, success: true, status: 'accepted', requestId };
   }
 
   if (command === 'cancel_download' || type === 'CANCEL_DOWNLOAD') {
-    if (!payload || !payload.id) {
+    if (!isPlainObject(payload) || typeof payload.id !== 'string' || !payload.id.trim()) {
       return { version: 1, success: false, status: 'error', error: 'Missing download id', httpStatus: 400, requestId };
     }
-    downloadManager.cancelDownload(payload.id, !!payload.deleteFile);
+    downloadManager.cancelDownload(payload.id.trim(), !!payload.deleteFile);
     return { version: 1, success: true, status: 'accepted', requestId };
   }
 
@@ -393,9 +408,15 @@ function sendJsonResponse(res, statusCode, payload) {
   res.end(JSON.stringify(body));
 }
 
-function initWsServer() {
+function initWsServer(options = {}) {
+  const bindPort = Number.isFinite(Number(options && options.port)) ? Number(options.port) : PORT;
   if (server) {
-    return Promise.resolve({ bound: bridgeBound || Boolean(server.listening), port: PORT, pid: process.pid });
+    const activeAddr = server.address();
+    return Promise.resolve({
+      bound: bridgeBound || Boolean(server.listening),
+      port: activeAddr && typeof activeAddr === 'object' ? activeAddr.port : bindPort,
+      pid: process.pid
+    });
   }
 
   return new Promise((resolve) => {
@@ -447,29 +468,51 @@ function initWsServer() {
           return;
         }
 
-        let body = '';
+        const chunks = [];
         let size = 0;
         let aborted = false;
+
+        // Protect against Slowloris / incomplete hanging POST requests
+        req.setTimeout(5000, () => {
+          if (aborted || res.writableEnded) return;
+          aborted = true;
+          try {
+            sendJsonResponse(res, 408, { version: 1, success: false, status: 'error', error: 'Request Timeout' });
+          } catch (_) {}
+          try { req.destroy(); } catch (_) {}
+        });
+
+        req.on('error', () => {
+          aborted = true;
+        });
 
         req.on('data', (chunk) => {
           if (aborted) return;
           size += chunk.length;
           if (size > MAX_BODY_BYTES) {
             aborted = true;
-            sendJsonResponse(res, 413, { version: 1, success: false, status: 'error', error: 'Payload too large' });
-            req.destroy();
+            try {
+              sendJsonResponse(res, 413, { version: 1, success: false, status: 'error', error: 'Payload too large' });
+            } catch (_) {}
+            try { req.destroy(); } catch (_) {}
             return;
           }
-          body += chunk;
+          chunks.push(chunk);
         });
 
         req.on('end', async () => {
           if (aborted) return;
+          const bodyStr = Buffer.concat(chunks).toString('utf8');
           let parsed;
           try {
-            parsed = JSON.parse(body || '{}');
+            parsed = JSON.parse(bodyStr || '{}');
           } catch (err) {
             sendJsonResponse(res, 400, { version: 1, success: false, status: 'error', error: `Malformed JSON: ${err.message}` });
+            return;
+          }
+
+          if (!isPlainObject(parsed)) {
+            sendJsonResponse(res, 400, { version: 1, success: false, status: 'error', error: 'Request JSON must be an object' });
             return;
           }
 
@@ -492,6 +535,8 @@ function initWsServer() {
 
       sendJsonResponse(res, 405, { version: 1, success: false, status: 'error', error: 'Method Not Allowed' });
     });
+    server.requestTimeout = 8000;
+    server.headersTimeout = 5000;
 
     server.on('error', async (err) => {
       bridgeBound = false;
@@ -499,17 +544,17 @@ function initWsServer() {
       server = null;
 
       if (err.code === 'EADDRINUSE') {
-        const probe = await probeExistingBridge(1000);
+        const probe = bindPort === PORT ? await probeExistingBridge(1000) : { isTurboGrab: false, health: null };
         const ownerPid = probe.health && probe.health.pid ? probe.health.pid : null;
         const ownerType = probe.isTurboGrab ? 'turbograb' : 'other';
         console.warn(
           ownerType === 'turbograb'
-            ? `[TurboGrab Notice] Port ${PORT} is already owned by TurboGrab instance (PID ${ownerPid || 'unknown'}).`
-            : `[TurboGrab Error] Port ${PORT} is already occupied by another process.`
+            ? `[TurboGrab Notice] Port ${bindPort} is already owned by TurboGrab instance (PID ${ownerPid || 'unknown'}).`
+            : `[TurboGrab Error] Port ${bindPort} is already occupied by another process.`
         );
         finish({
           bound: false,
-          port: PORT,
+          port: bindPort,
           reason: 'EADDRINUSE',
           ownerType,
           ownerPid,
@@ -519,7 +564,7 @@ function initWsServer() {
         console.error('[TurboGrab] WebSocket HTTP server error:', err.message);
         finish({
           bound: false,
-          port: PORT,
+          port: bindPort,
           reason: err.code || 'ERROR',
           ownerType: 'error',
           error: err.message
@@ -528,12 +573,13 @@ function initWsServer() {
     });
 
     try {
-      server.listen(PORT, '127.0.0.1', () => {
+      server.listen(bindPort, '127.0.0.1', () => {
         bridgeBound = true;
-        console.log(`[TurboGrab] WebSocket & Native Bridge listening on 127.0.0.1:${PORT} (PID ${process.pid})`);
+        console.log(`[TurboGrab] WebSocket & Native Bridge listening on 127.0.0.1:${bindPort} (PID ${process.pid})`);
 
         wss = new WebSocket.Server({
           server,
+          maxPayload: MAX_BODY_BYTES,
           verifyClient: (info, callback) => {
             const origin = info.origin || info.req.headers.origin;
             if (!isAllowedOrigin(origin)) {
@@ -559,19 +605,35 @@ function initWsServer() {
 
         wss.on('connection', (ws, req) => {
           const clientOrigin = req.headers.origin || 'extension';
-          console.log(`[TurboGrab Extension Connected] from ${clientOrigin} on ws://127.0.0.1:${PORT}`);
+          console.log(`[TurboGrab Extension Connected] from ${clientOrigin} on ws://127.0.0.1:${bindPort}`);
+
+          const safeWsSend = (obj) => {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              try {
+                ws.send(JSON.stringify(obj));
+              } catch (_) {}
+            }
+          };
+
+          ws.on('error', (err) => {
+            console.warn(`[TurboGrab WS Client Error] (${clientOrigin}):`, err && err.message ? err.message : err);
+            // Let ws library flush RFC 1009 close frame for maxPayload errors; terminate on raw socket failures
+            if (!err || err.code !== 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH') {
+              try { ws.terminate(); } catch (_) {}
+            }
+          });
 
           const rateLimiter = { count: 0, resetTime: Date.now() + 5000 };
           let wsAuthed = !getConfiguredBridgeToken() || extractRequestToken(req, null) === getConfiguredBridgeToken();
 
-          ws.send(JSON.stringify({
+          safeWsSend({
             version: 1,
             type: 'WELCOME',
             engine: 'TurboGrab Download Engine v1.0',
             speed_mode: 'Intelligent Work-Stealing',
             auto_intercept_browser: getAutoInterceptSetting(),
             status: 'online'
-          }));
+          });
 
           ws.on('message', async (message) => {
             try {
@@ -582,43 +644,48 @@ function initWsServer() {
               }
               rateLimiter.count++;
               if (rateLimiter.count > 40) {
-                ws.send(JSON.stringify({ version: 1, success: false, status: 'error', error: 'Rate limit exceeded' }));
+                safeWsSend({ version: 1, success: false, status: 'error', error: 'Rate limit exceeded' });
                 return;
               }
 
-              const data = JSON.parse(message);
+              const rawStr = Buffer.isBuffer(message) ? message.toString('utf8') : String(message || '');
+              const data = JSON.parse(rawStr);
+              if (!isPlainObject(data)) {
+                safeWsSend({ version: 1, success: false, status: 'error', error: 'WebSocket JSON must be an object' });
+                return;
+              }
               const expectedToken = getConfiguredBridgeToken();
               if (expectedToken && !wsAuthed) {
-                if (data && data.token === expectedToken) {
+                if (data.token === expectedToken) {
                   wsAuthed = true;
                 } else {
-                  ws.send(JSON.stringify({
+                  safeWsSend({
                     version: 1,
                     success: false,
                     status: 'error',
                     error: 'Unauthorized bridge token',
-                    requestId: data ? data.requestId : undefined
-                  }));
+                    requestId: data.requestId
+                  });
                   return;
                 }
               }
 
               const response = await handleMessage(data);
               const { httpStatus: _omit, ...cleanResponse } = response;
-              ws.send(JSON.stringify(cleanResponse));
+              safeWsSend(cleanResponse);
             } catch (err) {
               console.error('[WS Message Error]:', err.message);
-              ws.send(JSON.stringify({ version: 1, success: false, status: 'error', error: 'Malformed message JSON' }));
+              safeWsSend({ version: 1, success: false, status: 'error', error: 'Malformed message JSON' });
             }
           });
         });
 
-        finish({ bound: true, port: PORT, pid: process.pid });
+        finish({ bound: true, port: bindPort, pid: process.pid });
       });
     } catch (err) {
       bridgeBound = false;
       console.warn('[TurboGrab] Server initialization notice:', err.message);
-      finish({ bound: false, port: PORT, reason: err.code || 'ERROR', ownerType: 'error', error: err.message });
+      finish({ bound: false, port: bindPort, reason: err.code || 'ERROR', ownerType: 'error', error: err.message });
     }
   });
 }

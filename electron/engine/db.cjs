@@ -14,6 +14,7 @@ let db = null;
 function getDb() {
   if (!db) {
     db = new DatabaseSync(DB_PATH);
+    db.exec('PRAGMA busy_timeout = 5000;');
     db.exec('PRAGMA journal_mode = WAL;');
     db.exec('PRAGMA foreign_keys = ON;');
     initSchema();
@@ -229,24 +230,30 @@ const dbApi = {
   getAllDownloads() {
     const database = getDb();
     const rows = database.prepare(`SELECT * FROM downloads ORDER BY created_at DESC`).all();
-    const segStmt = database.prepare(`SELECT * FROM download_segments WHERE download_id = ? ORDER BY segment_id ASC`);
+    const allSegs = database.prepare(`SELECT * FROM download_segments ORDER BY download_id ASC, segment_id ASC`).all();
+    const segsByDownload = new Map();
+    for (const s of allSegs) {
+      let arr = segsByDownload.get(s.download_id);
+      if (!arr) {
+        arr = [];
+        segsByDownload.set(s.download_id, arr);
+      }
+      arr.push({
+        id: s.segment_id,
+        start_byte: s.start_byte,
+        end_byte: s.end_byte,
+        current_offset: s.current_offset,
+        speed_bps: s.speed_bps,
+        active_worker_id: s.is_completed ? null : s.segment_id,
+        is_completed: !!s.is_completed
+      });
+    }
 
-    return rows.map(r => {
-      const segRows = segStmt.all(r.id);
-      return {
-        ...r,
-        is_stream: !!r.is_stream,
-        segments: segRows.map(s => ({
-          id: s.segment_id,
-          start_byte: s.start_byte,
-          end_byte: s.end_byte,
-          current_offset: s.current_offset,
-          speed_bps: s.speed_bps,
-          active_worker_id: s.is_completed ? null : s.segment_id,
-          is_completed: !!s.is_completed
-        }))
-      };
-    });
+    return rows.map((r) => ({
+      ...r,
+      is_stream: !!r.is_stream,
+      segments: segsByDownload.get(r.id) || []
+    }));
   },
 
   getDownload(id) {
@@ -311,65 +318,70 @@ const dbApi = {
         completed_at = excluded.completed_at
     `);
 
-    upsertDownload.run({
-      id: item.id,
-      url: item.url,
-      filename: item.filename,
-      destination_path: item.destination_path,
-      total_bytes: item.total_bytes || 0,
-      downloaded_bytes: item.downloaded_bytes || 0,
-      speed_bps: item.speed_bps || 0,
-      eta_seconds: item.eta_seconds || 0,
-      status: item.status || 'queued',
-      category: item.category || 'Other',
-      is_stream: item.is_stream ? 1 : 0,
-      connections: item.connections || 16,
-      mode: item.mode || 'smart',
-      etag: item.etag || null,
-      last_modified: item.last_modified || null,
-      checksum_sha256: item.checksum_sha256 || null,
-      verified_hash: item.verified_hash || null,
-      error_message: item.error_message || null,
-      retry_count: item.retry_count || 0,
-      cookies: item.cookies || null,
-      referrer: item.referrer || null,
-      user_agent: item.user_agent || null,
-      authorization: item.authorization || null,
-      destination_folder: item.destination_folder || null,
-      created_at: item.created_at || Date.now(),
-      updated_at: Date.now(),
-      completed_at: item.completed_at || null
-    });
+    database.exec('BEGIN IMMEDIATE;');
+    try {
+      upsertDownload.run({
+        id: item.id,
+        url: item.url,
+        filename: item.filename,
+        destination_path: item.destination_path,
+        total_bytes: Number.isFinite(item.total_bytes) ? item.total_bytes : 0,
+        downloaded_bytes: Number.isFinite(item.downloaded_bytes) ? item.downloaded_bytes : 0,
+        speed_bps: Number.isFinite(item.speed_bps) ? item.speed_bps : 0,
+        eta_seconds: Number.isFinite(item.eta_seconds) ? item.eta_seconds : 0,
+        status: item.status || 'queued',
+        category: item.category || 'Other',
+        is_stream: item.is_stream ? 1 : 0,
+        connections: Number.isFinite(item.connections) ? item.connections : 16,
+        mode: item.mode || 'smart',
+        etag: item.etag || null,
+        last_modified: item.last_modified || null,
+        checksum_sha256: item.checksum_sha256 || null,
+        verified_hash: item.verified_hash || null,
+        error_message: item.error_message || null,
+        retry_count: Number.isFinite(item.retry_count) ? item.retry_count : 0,
+        cookies: item.cookies || null,
+        referrer: item.referrer || null,
+        user_agent: item.user_agent || null,
+        authorization: item.authorization || null,
+        destination_folder: item.destination_folder || null,
+        created_at: item.created_at || Date.now(),
+        updated_at: Date.now(),
+        completed_at: item.completed_at || null
+      });
 
-    if (item.segments && Array.isArray(item.segments)) {
-      const clearOldSegments = database.prepare(`DELETE FROM download_segments WHERE download_id = ?`);
-      const upsertSegment = database.prepare(`
-        INSERT INTO download_segments (
-          download_id, segment_id, start_byte, end_byte, current_offset, speed_bps, is_completed
-        ) VALUES (
-          ?, ?, ?, ?, ?, ?, ?
-        )
-      `);
+      if (item.segments && Array.isArray(item.segments)) {
+        const clearOldSegments = database.prepare(`DELETE FROM download_segments WHERE download_id = ?`);
+        const upsertSegment = database.prepare(`
+          INSERT INTO download_segments (
+            download_id, segment_id, start_byte, end_byte, current_offset, speed_bps, is_completed
+          ) VALUES (
+            ?, ?, ?, ?, ?, ?, ?
+          )
+        `);
 
-      database.exec('BEGIN IMMEDIATE;');
-      try {
         clearOldSegments.run(item.id);
+        const seenSegIds = new Set();
         for (const seg of item.segments) {
+          if (!seg || typeof seg !== 'object') continue;
+          const segId = Number.isFinite(Number(seg.id)) ? Math.trunc(Number(seg.id)) : seenSegIds.size;
+          if (seenSegIds.has(segId)) continue;
+          seenSegIds.add(segId);
           upsertSegment.run(
             item.id,
-            seg.id,
-            seg.start_byte,
-            seg.end_byte,
-            seg.current_offset,
-            seg.speed_bps || 0,
+            segId,
+            Number.isFinite(Number(seg.start_byte)) ? Number(seg.start_byte) : 0,
+            Number.isFinite(Number(seg.end_byte)) ? Number(seg.end_byte) : 0,
+            Number.isFinite(Number(seg.current_offset)) ? Number(seg.current_offset) : 0,
+            Number.isFinite(Number(seg.speed_bps)) ? Number(seg.speed_bps) : 0,
             seg.is_completed ? 1 : 0
           );
         }
-        database.exec('COMMIT;');
-      } catch (err) {
-        try { database.exec('ROLLBACK;'); } catch (_) {}
-        throw err;
       }
+      database.exec('COMMIT;');
+    } catch (err) {
+      try { database.exec('ROLLBACK;'); } catch (_) {}
+      throw err;
     }
   },
 
@@ -414,16 +426,18 @@ const dbApi = {
     let query = `SELECT * FROM download_history WHERE 1=1`;
     const params = [];
 
-    if (search) {
+    if (typeof search === 'string' && search) {
       query += ` AND (filename LIKE ? OR url LIKE ?)`;
       params.push(`%${search}%`, `%${search}%`);
     }
-    if (category && category !== 'all') {
+    if (typeof category === 'string' && category && category !== 'all') {
       query += ` AND category = ?`;
       params.push(category);
     }
+    const parsedLimit = parseInt(limit, 10);
+    const safeLimit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 5000) : 100;
     query += ` ORDER BY completed_at DESC LIMIT ?`;
-    params.push(limit);
+    params.push(safeLimit);
 
     return database.prepare(query).all(...params);
   },
@@ -437,14 +451,24 @@ const dbApi = {
   getCategories() {
     const database = getDb();
     const rows = database.prepare(`SELECT * FROM download_categories ORDER BY name ASC`).all();
-    return rows.map(r => ({
-      ...r,
-      extensions: JSON.parse(r.extensions || '[]'),
-      is_custom: !!r.is_custom
-    }));
+    return rows.map(r => {
+      let parsedExt = [];
+      try {
+        const parsed = JSON.parse(r.extensions || '[]');
+        if (Array.isArray(parsed)) parsedExt = parsed;
+      } catch (_) {}
+      return {
+        ...r,
+        extensions: parsedExt,
+        is_custom: !!r.is_custom
+      };
+    });
   },
 
   saveCategory(cat) {
+    if (!cat || typeof cat !== 'object' || typeof cat.id !== 'string' || !cat.id.trim() || typeof cat.name !== 'string' || !cat.name.trim()) {
+      throw new Error('Invalid category object: id and name are required');
+    }
     const database = getDb();
     database.prepare(`
       INSERT INTO download_categories (id, name, extensions, destination_folder, is_custom)
@@ -454,10 +478,12 @@ const dbApi = {
         extensions = excluded.extensions,
         destination_folder = excluded.destination_folder
     `).run(
-      cat.id,
-      cat.name,
-      JSON.stringify(cat.extensions || []),
-      cat.destination_folder,
+      cat.id.trim(),
+      cat.name.trim(),
+      JSON.stringify(Array.isArray(cat.extensions) ? cat.extensions : []),
+      typeof cat.destination_folder === 'string' && cat.destination_folder.trim()
+        ? cat.destination_folder.trim()
+        : path.join(os.homedir(), 'Downloads'),
       cat.is_custom ? 1 : 0
     );
   },
