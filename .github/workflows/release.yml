@@ -68,30 +68,30 @@ jobs:
 
           $rawBase = "https://raw.githubusercontent.com/$repo/$tag"
 
-          $notes = @'
-![TurboGrab __TAG__ Preview](__RAW_BASE__/assets/social-preview.png)
-
-## TurboGrab __TAG__ (Windows 10 / 11 x64)
-
-Local-first Windows download accelerator, stream manager, and personal archive workstation built with Electron, React 18, Tailwind CSS, shadcn/ui, and embedded SQLite WAL.
-
-### What's New in __TAG__
-- **Authorized Telegram Channel & Personal Cloud Sync (`tdl`)**: Back up authorized public channels, joined private channels/groups, and personal Saved Messages locally in oldest-to-newest order with in-app OTP/QR/Desktop authentication, FloodWait countdown pacing (`-t 8 -l 1 --pool 8 --delay 500ms`), live `~ETA` & multi-file batch byte accounting, `--continue` resume safety, Forum Topic selector, and 90-second stall/EOF auto-recovery.
-- **YouTube & Adaptive Video (`yt-dlp` + FFmpeg)**: Download 1080p/4K videos, Shorts, playlists, audio tracks, and HLS `.m3u8` streams cleanly with cookie-free SABR-safe defaults and `windowsHide: true` execution.
-- **16-Thread Parallel HTTP Range Engine**: Dynamic midpoint work-stealing, byte-exact `'r+'` resume, and automatic SHA-256 verification.
-- **Workstation UI Refresh & Browser Extensions**: Updated Light/Dark themes with 16-segment thread heatmap drawer plus isolated Chromium/Edge/Brave/Firefox MV3 extensions (`127.0.0.1:48123`).
-
-### Interface Previews
-| Dashboard & 16-Segment Heatmap | Telegram Sync Hub |
-|---|---|
-| ![Dashboard](__RAW_BASE__/assets/screenshots/03-dark-mode.png) | ![Telegram Hub](__RAW_BASE__/assets/screenshots/05-telegram-hub.png) |
-
-### Package Checksums (SHA-256)
-- `TurboGrab-Setup-__VER__.exe`: `__SETUP_HASH__`
-- `TurboGrab-Portable-__VER__.exe`: `__PORTABLE_HASH__`
-- `TurboGrab-Browser-Extension-__VER__.zip`: `__EXT_HASH__`
-'@
-          $notes = $notes.Replace('__TAG__', $tag).Replace('__RAW_BASE__', $rawBase).Replace('__VER__', $ver).Replace('__SETUP_HASH__', $setupHash).Replace('__PORTABLE_HASH__', $portableHash).Replace('__EXT_HASH__', $extHash)
+          $notesLines = @(
+            '![TurboGrab __TAG__ Preview](__RAW_BASE__/assets/social-preview.png)',
+            '',
+            '## TurboGrab __TAG__ (Windows 10 / 11 x64)',
+            '',
+            'Local-first Windows download accelerator, stream manager, and personal archive workstation built with Electron, React 18, Tailwind CSS, shadcn/ui, and embedded SQLite WAL.',
+            '',
+            '### What''s New in __TAG__',
+            '- **Authorized Telegram Channel & Personal Cloud Sync (`tdl`)**: Back up authorized public channels, joined private channels/groups, and personal Saved Messages locally in oldest-to-newest order with in-app OTP/QR/Desktop authentication, FloodWait countdown pacing (`-t 8 -l 1 --pool 8 --delay 500ms`), live `~ETA` & multi-file batch byte accounting, `--continue` resume safety, Forum Topic selector, and 90-second stall/EOF auto-recovery.',
+            '- **YouTube & Adaptive Video (`yt-dlp` + FFmpeg)**: Download 1080p/4K videos, Shorts, playlists, audio tracks, and HLS `.m3u8` streams cleanly with cookie-free SABR-safe defaults and `windowsHide: true` execution.',
+            '- **16-Thread Parallel HTTP Range Engine**: Dynamic midpoint work-stealing, byte-exact `r+` resume, and automatic SHA-256 verification.',
+            '- **Workstation UI Refresh & Browser Extensions**: Updated Light/Dark themes with 16-segment thread heatmap drawer plus isolated Chromium/Edge/Brave/Firefox MV3 extensions (`127.0.0.1:48123`).',
+            '',
+            '### Interface Previews',
+            '| Dashboard & 16-Segment Heatmap | Telegram Sync Hub |',
+            '|---|---|',
+            '| ![Dashboard](__RAW_BASE__/assets/screenshots/03-dark-mode.png) | ![Telegram Hub](__RAW_BASE__/assets/screenshots/05-telegram-hub.png) |',
+            '',
+            '### Package Checksums (SHA-256)',
+            '- `TurboGrab-Setup-__VER__.exe`: `__SETUP_HASH__`',
+            '- `TurboGrab-Portable-__VER__.exe`: `__PORTABLE_HASH__`',
+            '- `TurboGrab-Browser-Extension-__VER__.zip`: `__EXT_HASH__`'
+          )
+          $notes = ($notesLines -join "`n").Replace('__TAG__', $tag).Replace('__RAW_BASE__', $rawBase).Replace('__VER__', $ver).Replace('__SETUP_HASH__', $setupHash).Replace('__PORTABLE_HASH__', $portableHash).Replace('__EXT_HASH__', $extHash)
           Set-Content -Path "RELEASE_NOTES.md" -Value $notes -Encoding utf8
 
           gh release view $tag *> $null
