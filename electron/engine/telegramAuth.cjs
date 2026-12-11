@@ -89,6 +89,7 @@ class TelegramAuthSession {
   }
 
   async verifyAndEmitAuthenticated(emitStep) {
+    tdlWorkerQueue.invalidateAuthCache();
     const status = await tdlWorkerQueue.checkAuthStatus(engineManager);
     if (status.connected) {
       this.step = 'authenticated';

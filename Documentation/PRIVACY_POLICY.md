@@ -1,12 +1,13 @@
-# TurboGrab — Privacy & Data Protection Policy
+# TurboGrab — Privacy & Local Data Policy (`v1.2.0`)
 
-## 1. Local-First Philosophy
-TurboGrab is engineered as a local-first application. All download requests, telemetry statistics, bandwidth calculations, and media processing occur entirely on your local machine.
+## 1. 100% Local-First Architecture
+TurboGrab runs completely on your Windows device. All download orchestration, SQLite indexing, SHA-256 verification, and media processing occur locally with zero telemetry servers.
 
-## 2. Telemetry and Analytics
-- **No Cloud Reporting**: TurboGrab transmits no browsing activity, downloaded file contents, or personal identifiers to any remote servers.
-- **Local WebSocket & Native Messaging**: All communications between the browser extension and desktop engine occur strictly on local loopback (`127.0.0.1`) and stdio pipes.
-- **Cookies & Session Tokens**: Cookies captured for authenticated download streams remain strictly in memory on the local machine and are discarded immediately after request completion.
+## 2. Network & Credential Handling
+- **Zero Telemetry / Analytics:** TurboGrab collects no usage telemetry, crash uploads, or personal identifiers.
+- **Browser Loopback Only:** Extension communication happens exclusively on `127.0.0.1:48123` and Windows Native Messaging (`stdio`) pipes. Captured browser cookies/headers stay in local process/task state only for authenticated downloads.
+- **Local Telegram BoltDB Session:** When you sign into the optional **Telegram** view, your session key is created directly between your PC and Telegram's servers via `tdl` and stored locally inside `%APPDATA%\TurboGrab\tdl_storage`. TurboGrab never relays OTPs, 2FA passwords, or session files to any third-party host.
 
-## 3. Data Storage
-Download histories, scheduled tasks, and segment state are stored in a local SQLite file (`turbograb.db`) in your user data directory. You can delete or clear this history at any time using the **History** view in the application.
+## 3. On-Device Data Storage
+- Queue metadata, categories, schedules, and history reside locally in `%APPDATA%\TurboGrab\turbograb.db` (`node:sqlite` WAL).
+- Optional external engine binaries (`yt-dlp.exe`, `tdl.exe`) reside in `%APPDATA%\TurboGrab\engines\` and can be removed at any time along with your local session via **Log Out** in the Telegram view.

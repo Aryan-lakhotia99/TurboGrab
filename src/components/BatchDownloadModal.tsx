@@ -43,7 +43,7 @@ export const BatchDownloadModal: React.FC<BatchDownloadModalProps> = ({
   const validLines = urlsText
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => l.startsWith('http://') || l.startsWith('https://'));
+    .filter((l) => l.startsWith('http://') || l.startsWith('https://') || l.startsWith('tg://') || /^@[a-zA-Z][a-zA-Z0-9_]{2,}$/.test(l));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

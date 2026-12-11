@@ -1,7 +1,7 @@
 {
   "name": "turbograb",
   "version": "1.2.0",
-  "description": "TurboEXE 1.1 — open-source, privacy-first Windows download accelerator with a 16-connection parallel HTTP Range engine, Electron desktop workstation, and Chromium/Firefox browser extension.",
+  "description": "TurboGrab 1.2 — open-source, local-first Windows download accelerator with a 16-connection HTTP Range engine, YouTube yt-dlp muxing, authorized Telegram channel & personal sync, Electron workstation, and Chromium/Firefox browser extensions.",
   "author": "TurboEXE Contributors",
   "license": "MIT",
   "repository": {

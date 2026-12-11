@@ -1,38 +1,45 @@
-# TurboEXE 1.1 — Windows Desktop Installation & Deployment Guide
+# TurboGrab 1.2 — Windows Installation & Setup Guide
 
 ## 1. Supported Operating System
-TurboEXE 1.1 is built exclusively for **Windows Desktop**:
-- **Windows**: Windows 10 and Windows 11 (x64)
+TurboGrab `v1.2.0` targets **Windows 10 and Windows 11 (x64)**.
 
 ---
 
-## 2. Windows Installation
+## 2. Installing or Running TurboGrab on Windows
 
-### Option A: Standard NSIS Installer (.exe)
-1. Download `TurboEXE Setup 1.1.0.exe` from [`Downloads/`](../Downloads) or GitHub Releases.
-2. Run `TurboEXE Setup 1.1.0.exe`.
-3. Select your installation folder (Default: `%LocalAppData%\Programs\TurboEXE`).
-4. TurboEXE automatically creates:
-   - Desktop shortcut (`TurboEXE`)
-   - Start Menu shortcut
-   - Windows Registry uninstaller
-5. Launch **TurboEXE** from your Start Menu or Desktop.
+### Option A: Windows Installer (`.exe`)
+1. Download [`TurboGrab-Setup-1.2.0.exe`](https://github.com/Aryan-lakhotia99/TurboGrab/releases/download/v1.2.0/TurboGrab-Setup-1.2.0.exe) from the [Releases page](https://github.com/Aryan-lakhotia99/TurboGrab/releases/latest).
+2. If Windows SmartScreen prompts *"Windows protected your PC"*, verify the SHA-256 hash against the Release notes (`Get-FileHash -Algorithm SHA256 "$HOME\Downloads\TurboGrab-Setup-1.2.0.exe"`), then click **More info → Run anyway**.
+3. Follow the installer wizard (per-user install, Desktop & Start Menu shortcuts, optional silent background tray startup).
 
-### Option B: Developer / Source Launch
-1. Ensure Node.js 22.5+ (Node 24 recommended) is installed.
-2. Double-click `TurboGrab.bat` or `Start-TurboGrab-With-Chrome.bat`, or run:
-   ```cmd
+### Option B: Portable Executable (`.exe`)
+1. Download [`TurboGrab-Portable-1.2.0.exe`](https://github.com/Aryan-lakhotia99/TurboGrab/releases/download/v1.2.0/TurboGrab-Portable-1.2.0.exe).
+2. Double-click directly — no installer or administrator rights required. App data, SQLite history, and local engine binaries live cleanly in `%APPDATA%\TurboGrab`.
+
+### Option C: Run or Package from Source
+1. Install **Node.js ≥ 22.5** (`24 LTS` recommended).
+2. Install **FFmpeg** (optional, required for 1080p/4K YouTube & HLS muxing): `winget install Gyan.FFmpeg`.
+3. Clone and start:
+   ```powershell
    npm install
-   npm run build
-   npm run start:prod
+   npm run dev:app
+   ```
+   Or build both Windows executables locally:
+   ```powershell
+   npm run package:win
    ```
 
 ---
 
-## 3. Browser Extension Integration Workflow
-When TurboEXE 1.1 launches, open **Browser Integration Hub** or the **Setup Wizard**:
-1. **System Detection**: Verifies Windows environment and CPU architecture.
-2. **Browser Selection**: Detects Chrome, Edge, Firefox, Brave, and Opera.
-3. **Extension Load**: Load `extension/` unpacked in `chrome://extensions/` (`Developer mode`).
-4. **Native Host Registration**: Paste your 32-character Extension ID in **Browser Integration Hub** and click **Integrate** (writes manifests in `%USERPROFILE%\.turbograb\native-host` and `HKCU\Software\...\NativeMessagingHosts`).
-5. **Connection Verification**: Real-time heartbeat probe confirms the loopback WebSocket bridge (`127.0.0.1:48123`).
+## 3. Telegram Hub First-Time Setup (Optional)
+1. Open the **Telegram** tab in the left workstation sidebar.
+2. TurboGrab provisions the official `tdl` binary automatically into `%APPDATA%\TurboGrab\engines\` on first use.
+3. Sign in locally with **Phone & Code (+ 2FA)**, **QR Code** (*Telegram Mobile → Settings → Devices → Link Desktop Device*), or **Telegram Desktop `tdata` Import**.
+4. Browse any joined public channel, private channel/group, or Saved Messages, choose video/all/document filters, and download in oldest-to-newest series order with automatic resume and `FloodWait` pacing.
+
+---
+
+## 4. Browser Extension Integration
+1. Keep **TurboGrab** running (local loopback bridge listens on `127.0.0.1:48123`).
+2. Extract `TurboGrab-Browser-Extension-1.2.0.zip` (or load `extension/`) via **Developer mode → Load unpacked** in Chrome, Edge, or Brave, or via `about:debugging` in Firefox.
+3. Open **Browser Integration** in TurboGrab to register your native messaging host (`com.turbograb.host`).

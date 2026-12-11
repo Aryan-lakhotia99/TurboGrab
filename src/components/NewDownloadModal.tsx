@@ -49,6 +49,7 @@ function detectMimeLabel(rawUrl: string, filename: string, isStream: boolean): s
   if (lower.includes('.m3u8')) return 'application/vnd.apple.mpegurl';
   if (lower.includes('.mpd')) return 'application/dash+xml';
   if (lower.includes('youtube.com') || lower.includes('youtu.be')) return 'video/stream';
+  if (api.isTelegramUrl(rawUrl) || lower.endsWith('.json')) return 'telegram/media';
   if (isStream) return 'stream/video';
   const ext = getExtension(filename || rawUrl);
   if (!ext) return 'application/octet-stream';
@@ -228,10 +229,16 @@ export const NewDownloadModal: React.FC<NewDownloadModalProps> = ({
   const handlePasteFromClipboard = async () => {
     try {
       const text = await api.readClipboardText();
-      if (text && (text.startsWith('http://') || text.startsWith('https://'))) {
-        applyUrlChange(text.trim());
+      const trimmed = (text || '').trim();
+      const isSupported =
+        trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://') ||
+        api.isTelegramUrl(trimmed) ||
+        trimmed.toLowerCase().endsWith('.json');
+      if (isSupported) {
+        applyUrlChange(trimmed);
       } else {
-        setError('Clipboard does not contain a valid HTTP/HTTPS URL.');
+        setError('Clipboard does not contain a valid HTTP/HTTPS, Telegram, or export JSON path.');
       }
     } catch {
       setError('Unable to read system clipboard.');
@@ -278,15 +285,19 @@ export const NewDownloadModal: React.FC<NewDownloadModalProps> = ({
       return;
     }
 
-    try {
-      const parsed = new URL(trimmedUrl);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        setError('Only http:// and https:// URLs are supported.');
+    const isTelegramTarget = api.isTelegramUrl(trimmedUrl);
+    const isJsonTarget = trimmedUrl.toLowerCase().endsWith('.json') && !/^https?:\/\//i.test(trimmedUrl);
+    if (!isTelegramTarget && !isJsonTarget) {
+      try {
+        const parsed = new URL(trimmedUrl);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          setError('Only http://, https://, Telegram links (@channel, t.me/...), or .json exports are supported.');
+          return;
+        }
+      } catch {
+        setError('Please enter a valid URL (for example https://example.com/file.zip or t.me/channel).');
         return;
       }
-    } catch {
-      setError('Please enter a valid URL (for example https://example.com/file.zip).');
-      return;
     }
 
     setError(null);
@@ -335,7 +346,7 @@ export const NewDownloadModal: React.FC<NewDownloadModalProps> = ({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
+        <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
           {error && (
             <div className="flex items-start gap-2 p-2.5 rounded-md border border-red-500/30 bg-red-500/10 text-red-400 text-xs">
               <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
@@ -365,7 +376,7 @@ export const NewDownloadModal: React.FC<NewDownloadModalProps> = ({
                 autoFocus
                 value={url}
                 onChange={(e) => applyUrlChange(e.target.value)}
-                placeholder="https://example.com/archive.zip"
+                placeholder="https://example.com/archive.zip, t.me/channel, or @username"
                 className="font-mono flex-1"
               />
               {isStream && (

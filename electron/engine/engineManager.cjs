@@ -480,9 +480,16 @@ class EngineManager {
   async ensureEngine(engineName, onProgress = null) {
     const existing = await this.resolveBinary(engineName);
     if (existing) return existing;
+    return await this.ensureManagedBinary(engineName, onProgress);
+  }
 
-    if (this.inflightInstalls.has(engineName)) {
-      return await this.inflightInstalls.get(engineName);
+  async ensureManagedBinary(engineName, onProgress = null) {
+    const managed = this.getBinaryPath(engineName);
+    if (fs.existsSync(managed)) return managed;
+
+    const inflightKey = `managed:${engineName}`;
+    if (this.inflightInstalls.has(inflightKey)) {
+      return await this.inflightInstalls.get(inflightKey);
     }
 
     const installPromise = (async () => {
@@ -498,17 +505,17 @@ class EngineManager {
       if (onProgress) {
         onProgress({ phase: 'provisioning', engine: engineName });
       }
-      console.log(`[TurboGrab EngineManager] Provisioning ${engineName} from official ${repo} release...`);
+      console.log(`[TurboGrab EngineManager] Provisioning managed ${engineName} from official ${repo} release...`);
       const release = await this.fetchLatestGitHubRelease(repo);
       const asset = this.selectReleaseAsset(engineName, release);
       const versionTag = String(release.tag_name || release.name || 'latest').trim();
       const res = await this.downloadAndStageBinary(engineName, asset, versionTag);
       return res.path;
     })().finally(() => {
-      this.inflightInstalls.delete(engineName);
+      this.inflightInstalls.delete(inflightKey);
     });
 
-    this.inflightInstalls.set(engineName, installPromise);
+    this.inflightInstalls.set(inflightKey, installPromise);
     return await installPromise;
   }
 

@@ -55,6 +55,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
           $pkg = Get-Content "package.json" -Raw | ConvertFrom-Json
           $ver = $pkg.version
           $setupPath = "release/TurboGrab-Setup-$ver.exe"
@@ -65,13 +66,25 @@ jobs:
           $portableHash = (Get-FileHash $portablePath -Algorithm SHA256).Hash
           $extHash = (Get-FileHash $extZipPath -Algorithm SHA256).Hash
 
+          $rawBase = "https://raw.githubusercontent.com/$repo/$tag"
+
           $notes = @(
+            "![TurboGrab $tag Preview]($rawBase/assets/social-preview.png)",
+            "",
             "## TurboGrab $tag (Windows 10 / 11 x64)",
             "",
-            "- **Telegram Engine (`tdl`)**: High-speed 1:1 thread/pool transfer (`-t 8 -l 1 --pool 8`), live `~ETA` & batch byte progress tracking past 13 MB, `.tmp` resume preservation across pauses, and automatic 90s stall/EOF/lock recovery.",
-            "- **YouTube Engine (`yt-dlp`)**: Integrated playlist/Shorts/video quality & audio extraction workflows with clean progress mapping.",
-            "- **Multi-Segment HTTP & HLS Engine**: 16-connection parallel HTTP Range acceleration and resilient pause/resume.",
-            "- **Desktop & Extension UI**: Modernized React + Tailwind + shadcn workstation UI and polished Chromium/Edge/Firefox companion extension.",
+            "Local-first Windows download accelerator, stream manager, and personal archive workstation built with Electron, React 18, Tailwind CSS, shadcn/ui, and embedded SQLite WAL.",
+            "",
+            "### What's New in $tag",
+            "- **Authorized Telegram Channel & Personal Cloud Sync (`tdl`)**: Back up authorized public channels, joined private channels/groups, and personal Saved Messages locally in oldest-to-newest order with in-app OTP/QR/Desktop authentication, FloodWait countdown pacing (`-t 8 -l 1 --pool 8 --delay 500ms`), live `~ETA` & multi-file batch byte accounting, `--continue` resume safety, and 90-second stall/EOF auto-recovery.",
+            "- **YouTube & Adaptive Video (`yt-dlp` + FFmpeg)**: Download 1080p/4K videos, Shorts, playlists, audio tracks, and HLS `.m3u8` streams cleanly with `windowsHide: true` execution.",
+            "- **16-Thread Parallel HTTP Range Engine**: Dynamic midpoint work-stealing, byte-exact `'r+'` resume, and automatic SHA-256 verification.",
+            "- **Workstation UI Refresh & Browser Extensions**: Updated Light/Dark themes with 16-segment thread heatmap drawer plus isolated Chromium/Edge/Brave/Firefox MV3 extensions (`127.0.0.1:48123`).",
+            "",
+            "### Interface Previews",
+            "| Dashboard & 16-Segment Heatmap | Telegram Sync Hub |",
+            "|---|---|",
+            "| ![Dashboard]($rawBase/assets/screenshots/03-dark-mode.png) | ![Telegram Hub]($rawBase/assets/screenshots/05-telegram-hub.png) |",
             "",
             "### Package Checksums (SHA-256)",
             "- ``TurboGrab-Setup-$ver.exe``: ``$setupHash``",

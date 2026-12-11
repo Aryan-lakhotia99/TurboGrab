@@ -313,6 +313,22 @@ class TdlWorkerQueue {
     this.maxConcurrent = 1; // Strict Rule 4: isolated single-concurrency Telegram queue
     this.runningCount = 0;
     this.pendingQueue = [];
+    this.boltChain = Promise.resolve();
+    this.cachedAuthStatus = null;
+    this.cachedAuthAt = 0;
+    this.cachedChats = null;
+  }
+
+  runWithBoltLock(fn) {
+    const run = this.boltChain.then(() => fn());
+    this.boltChain = run.catch(() => {});
+    return run;
+  }
+
+  invalidateAuthCache() {
+    this.cachedAuthStatus = null;
+    this.cachedAuthAt = 0;
+    this.cachedChats = null;
   }
 
   hasStorageData() {
@@ -348,6 +364,7 @@ class TdlWorkerQueue {
     } catch (_) {}
 
     if (!this.hasStorageData()) {
+      this.invalidateAuthCache();
       return {
         engineInstalled: true,
         engineVersion,
@@ -361,18 +378,35 @@ class TdlWorkerQueue {
       };
     }
 
+    // Never spawn an overlapping BoltDB `chat ls` process while another Telegram download or probe holds tdl_storage,
+    // and reuse a recent verified session result within 30s to keep UI checks instant.
+    if (this.runningCount > 0 || (this.cachedAuthStatus && (Date.now() - this.cachedAuthAt) < 30000)) {
+      return {
+        engineInstalled: true,
+        engineVersion,
+        authState: 'authenticated',
+        connected: true,
+        installed: true,
+        chatCount: (this.cachedAuthStatus && this.cachedAuthStatus.chatCount) || (Array.isArray(this.cachedChats) ? this.cachedChats.length : 0),
+        namespace: TDL_NAMESPACE,
+        lastError: null
+      };
+    }
+
     try {
-      const { stdout } = await execFileHidden(
-        tdlPath,
-        [...getStorageArgs(), 'chat', 'ls', '-o', 'json'],
-        { timeout: 15000 }
+      const { stdout } = await this.runWithBoltLock(() =>
+        execFileHidden(
+          tdlPath,
+          [...getStorageArgs(), 'chat', 'ls', '-o', 'json'],
+          { timeout: 45000 }
+        )
       );
       let chats = [];
       try {
         const parsed = JSON.parse(String(stdout || '[]'));
         if (Array.isArray(parsed)) chats = parsed;
       } catch (_) {}
-      return {
+      const result = {
         engineInstalled: true,
         engineVersion,
         authState: 'authenticated',
@@ -382,10 +416,14 @@ class TdlWorkerQueue {
         namespace: TDL_NAMESPACE,
         lastError: null
       };
+      this.cachedAuthStatus = result;
+      this.cachedAuthAt = Date.now();
+      return result;
     } catch (err) {
       const msg = String(err?.stderr || err?.stdout || err?.message || UNAUTH_MESSAGE).trim();
       const lower = msg.toLowerCase();
       if (lower.includes('not authorized') || lower.includes('please login first')) {
+        this.invalidateAuthCache();
         return {
           engineInstalled: true,
           engineVersion,
@@ -400,6 +438,7 @@ class TdlWorkerQueue {
       }
       const isExpired = lower.includes('expired') || lower.includes('revoked') || lower.includes('auth_key');
       if (isExpired) {
+        this.invalidateAuthCache();
         return {
           engineInstalled: true,
           engineVersion,
@@ -412,19 +451,28 @@ class TdlWorkerQueue {
           error: msg
         };
       }
-      // Large accounts paginate many dialogs and can exceed the quick probe timeout while already signed in
-      const isTimeoutOrNoAuthError = Boolean(err?.killed || err?.signal === 'SIGTERM' || err?.code === 'ETIMEDOUT');
-      if (isTimeoutOrNoAuthError && this.hasStorageData()) {
-        return {
+      // Large accounts paginate many dialogs or collide temporarily on Windows BoltDB file locking while already signed in
+      const isTransientLockOrTimeout = Boolean(
+        err?.killed ||
+        err?.signal === 'SIGTERM' ||
+        err?.code === 'ETIMEDOUT' ||
+        lower.includes('used by another process') ||
+        lower.includes('timeout')
+      );
+      if (isTransientLockOrTimeout && this.hasStorageData()) {
+        const fallback = {
           engineInstalled: true,
           engineVersion,
           authState: 'authenticated',
           connected: true,
           installed: true,
-          chatCount: 0,
+          chatCount: Array.isArray(this.cachedChats) ? this.cachedChats.length : 0,
           namespace: TDL_NAMESPACE,
           lastError: null
         };
+        this.cachedAuthStatus = fallback;
+        this.cachedAuthAt = Date.now();
+        return fallback;
       }
       return {
         engineInstalled: true,
@@ -441,21 +489,39 @@ class TdlWorkerQueue {
   }
 
   async listChats(engineManager) {
+    if (this.runningCount > 0 && Array.isArray(this.cachedChats) && this.cachedChats.length > 0) {
+      return this.cachedChats;
+    }
     const tdlPath = await engineManager.ensureEngine('tdl');
-    const { stdout } = await execFileHidden(
-      tdlPath,
-      [...getStorageArgs(), 'chat', 'ls', '-o', 'json'],
-      { timeout: 90000 }
+    const { stdout } = await this.runWithBoltLock(() =>
+      execFileHidden(
+        tdlPath,
+        [...getStorageArgs(), 'chat', 'ls', '-o', 'json'],
+        { timeout: 90000 }
+      )
     );
     const parsed = JSON.parse(String(stdout || '[]'));
     const list = Array.isArray(parsed) ? parsed : [];
-    return list.map((c) => ({
+    const mapped = list.map((c) => ({
       id: String(c.id ?? c.ID ?? ''),
       visible_name: String(c.visible_name || c.title || c.username || c.id || 'Unnamed Chat'),
       username: c.username ? String(c.username) : null,
       type: String(c.type || 'channel').toLowerCase(),
       topics: Array.isArray(c.topics) ? c.topics : []
     }));
+    this.cachedChats = mapped;
+    this.cachedAuthStatus = {
+      engineInstalled: true,
+      engineVersion: this.cachedAuthStatus?.engineVersion || null,
+      authState: 'authenticated',
+      connected: true,
+      installed: true,
+      chatCount: mapped.length,
+      namespace: TDL_NAMESPACE,
+      lastError: null
+    };
+    this.cachedAuthAt = Date.now();
+    return mapped;
   }
 
   async startQrLogin(engineManager) {
@@ -469,6 +535,7 @@ class TdlWorkerQueue {
   }
 
   async logout(_engineManager) {
+    this.invalidateAuthCache();
     const storageDir = getTdlStorageDir();
     if (fs.existsSync(storageDir)) {
       fs.rmSync(storageDir, { recursive: true, force: true });
@@ -581,6 +648,9 @@ class TdlWorkerQueue {
         }
       };
 
+      // Wait for any in-flight BoltDB storage read (`chat ls`) before launching `tdl dl` / `chat export`
+      await this.runWithBoltLock(() => Promise.resolve());
+
       // Smart Execution Path 1: Single Post / Album URL -> `tdl dl -u <url> --group`
       const isBatchWithRange = Boolean(tgOpts.rangeFrom || tgOpts.rangeTo || tgOpts.latestLimit || tgOpts.topicId || tgOpts.chatId);
       if (parsedTarget.isSinglePost && !isJsonExport && !isBatchWithRange) {
@@ -594,8 +664,8 @@ class TdlWorkerQueue {
           ...takeoutFlag,
           ...TDL_SAFE_FLAGS
         ];
-        await this.runTdlCommandWithFloodWait(tdlPath, dlArgs, abortCtrl, item, progressCb);
         try {
+          await this.runTdlCommandWithFloodWait(tdlPath, dlArgs, abortCtrl, item, progressCb);
           let totalOnDisk = 0;
           for (const ent of fs.readdirSync(outDir, { withFileTypes: true })) {
             if (ent.isFile() && !ent.name.endsWith('.tmp') && (!parsedTarget.messageId || ent.name.includes(`_${parsedTarget.messageId}_`))) {
@@ -605,12 +675,20 @@ class TdlWorkerQueue {
           if (totalOnDisk > 0) {
             item.downloaded_bytes = Math.max(item.downloaded_bytes || 0, totalOnDisk);
             item.total_bytes = Math.max(item.total_bytes || 0, item.downloaded_bytes);
+            return outDir;
           }
-        } catch (_) {}
-        return outDir;
+          // If t.me/c/<chatId>/<id> produced 0 bytes, it may be a Forum Topic link (e.g. t.me/c/2504334675/49) — fall through to topic export
+          if (parsedTarget.topicId || !parsedTarget.chat || !parsedTarget.messageId) {
+            return outDir;
+          }
+        } catch (singleErr) {
+          if (abortCtrl.signal.aborted || singleErr.message === 'Paused' || parsedTarget.topicId || !parsedTarget.chat || !parsedTarget.messageId) {
+            throw singleErr;
+          }
+        }
       }
 
-      // Smart Execution Path 2: Full Channel / Batch Export -> Filter + Ascending Sort -> `tdl dl -f`
+      // Smart Execution Path 2: Full Channel / Batch / Topic Export -> Filter + Ascending Sort -> `tdl dl -f`
       let exportJsonPath = isJsonExport ? url.trim() : path.join(jobDir, 'export.json');
 
       if (!isJsonExport) {
@@ -619,6 +697,7 @@ class TdlWorkerQueue {
         if (targetChat) {
           exportArgs.push('-c', String(targetChat));
         }
+        const inferredTopicId = tgOpts.topicId || parsedTarget.topicId || (parsedTarget.isSinglePost && parsedTarget.messageId ? parsedTarget.messageId : null);
         if (tgOpts.topicId || parsedTarget.topicId) {
           exportArgs.push('--topic', String(tgOpts.topicId || parsedTarget.topicId));
         }
@@ -626,6 +705,9 @@ class TdlWorkerQueue {
           exportArgs.push('-T', 'id', '-i', `${tgOpts.rangeFrom},${tgOpts.rangeTo}`);
         } else if (Number(tgOpts.latestLimit) > 0) {
           exportArgs.push('-T', 'last', '-i', String(Math.round(Number(tgOpts.latestLimit))));
+        } else if (parsedTarget.messageId && !tgOpts.topicId && !parsedTarget.topicId) {
+          // Topic link fallback (`t.me/c/<chatId>/<topicId>`) after single-post yielded no media
+          exportArgs.push('--topic', String(inferredTopicId));
         } else if (parsedTarget.messageId) {
           exportArgs.push('-T', 'id', '-i', `${parsedTarget.messageId},${parsedTarget.messageId}`);
         }
@@ -637,9 +719,22 @@ class TdlWorkerQueue {
         exportJsonPath = copyTarget;
       }
 
-      const mediaFilter = tgOpts.filter || (isJsonExport ? 'all' : 'videos');
-      const mediaCount = validateAndSanitizeExportJson(exportJsonPath, { mediaFilter, sortOrder: 'asc' });
-      const baseDisplayName = String(item.filename || '').replace(/_telegram$/i, '').trim();
+      let mediaFilter = tgOpts.filter || (isJsonExport ? 'all' : 'videos');
+      let mediaCount = 0;
+      try {
+        mediaCount = validateAndSanitizeExportJson(exportJsonPath, { mediaFilter, sortOrder: 'asc' });
+      } catch (filterErr) {
+        // Fallback: if user targeted a single post or mixed group with default Videos Only and it holds docs/photos, export All Media
+        if (mediaFilter !== 'all' && !tgOpts.strictFilter && /No downloadable (videos|documents) found/i.test(filterErr.message || '')) {
+          mediaCount = validateAndSanitizeExportJson(exportJsonPath, { mediaFilter: 'all', sortOrder: 'asc' });
+        } else {
+          throw filterErr;
+        }
+      }
+      const baseDisplayName = String(item.filename || '')
+        .replace(/_telegram$/i, '')
+        .replace(/(?:\s*\(\d+\s+media\))+$/i, '')
+        .trim();
       item.filename = baseDisplayName
         ? `${baseDisplayName} (${mediaCount} media)`
         : `Telegram_${safeJobId} (${mediaCount} media)`;
@@ -809,7 +904,8 @@ class TdlWorkerQueue {
         if (err.message === 'Paused' || abortCtrl.signal.aborted) throw err;
 
         const lower = String(err.message || '').toLowerCase();
-        if (lower.includes('unauthorized') || lower.includes('auth') || lower.includes('login') || lower.includes('session')) {
+        if (/\b(not authorized|please login first|auth_key_unregistered|auth_key_invalid|session_revoked|session_expired|user_deactivated)\b/i.test(lower)) {
+          this.invalidateAuthCache();
           const authErr = new Error(UNAUTH_MESSAGE);
           authErr.isFatal = true;
           throw authErr;

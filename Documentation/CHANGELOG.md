@@ -1,35 +1,44 @@
 # TurboGrab Changelog
 
-All notable changes to the TurboGrab ecosystem will be documented in this file.
+All notable changes to TurboGrab are documented in this file.
+
+---
+
+## [v1.2.0] - 2026-12-08
+
+### Added
+- **Authorized Telegram Channel & Personal Cloud Sync (`tdlWorker.cjs` + `telegramAuth.cjs`):**
+  - Native in-app **Telegram Hub** (`TelegramView.tsx`) supporting Phone + OTP + optional Cloud 2FA, QR code linking, and optional standalone Telegram Desktop `tdata` import.
+  - Browse joined public channels, private channels/groups you belong to, and Saved Messages, or paste `t.me/...` / `t.me/c/...` links directly.
+  - Platform-respectful serialized single-job queue (`maxConcurrentTelegramJobs = 1`), `--takeout` switch, balanced 1:1 thread/pool transfer (`-t 8 -l 1 --pool 8 --delay 500ms`), live `~ETA` & multi-file batch byte accounting, non-destructive `.tmp` resume preservation across pauses (`--continue`), `FloodWait` countdown visibility, and a 90-second stall/EOF auto-recovery watchdog.
+- **YouTube & Adaptive Video Pipeline (`ytdlpWorker.cjs`):**
+  - Replaced legacy JS extractors with external `yt-dlp` execution and `windowsHide: true` spawning, supporting 1080p/4K streams, Shorts, playlists, and audio extraction alongside FFmpeg muxing.
+- **Unified URL Router & Self-Updating Engine Manager (`urlRouter.cjs`, `engineManager.cjs`, `appPaths.cjs`):**
+  - Routes standard HTTP/HTTPS links, YouTube/video URLs, and Telegram links automatically.
+  - Official on-demand binary management (`yt-dlp` and `tdl`) stored locally inside AppData with Pure-Node ZIP extraction and lock-safe atomic `.new` -> active binary swaps.
+- **Modern Workstation UI Redesign & Portable Windows Build:**
+  - Rebuilt React 18 interface with Tailwind CSS, shadcn/ui components, `DownloadQueueTable.tsx`, Light & Dark modes, and live 16-segment thread heatmap inspection.
+  - Added standalone Windows x64 **Portable** executable (`TurboGrab-Portable-1.2.0.exe`) alongside the NSIS Setup installer (`TurboGrab-Setup-1.2.0.exe`).
+
+### Security & Guardrails
+- Isolated Chromium/Edge/Firefox MV3 browser extension (`extension/`) strictly from all Telegram logic to stay compliant with browser store policies.
+- Automated test coverage in `tests/external_engines.test.cjs` enforcing `windowsHide: true`, extension isolation, BoltDB session hygiene, and safe download path resolution.
 
 ---
 
 ## [v1.1.0] - 2026-11-02
 
 ### Added
-- **Full IDM Genesis UI Suite:**
-  - 13-View sidebar: *Dashboard, All Downloads, Active, Queued, Paused, Completed, Failed, Scheduled, Video Downloader, Categories, Download History, Analytics, Settings*.
+- **Full Desktop Queue UI & Multi-View Sidebar:**
   - Detailed task inspection drawer with real-time 16-segment thread heatmaps and SHA-256 integrity verification.
-  - Batch URL Downloader modal with multi-line input and `.txt` file importer.
-  - Task Scheduler with timed executions, countdowns, and post-transfer automations.
-  - Download History view with text search, category filters, and JSON export.
-  - Categories management view with custom category creator and folder target assignments.
-  - Analytics & Telemetry view with data volume KPIs and media distribution charts.
-  - Comprehensive Settings view for concurrency, auto-organization, and clipboard monitoring.
-  - Mini Floating Bar mode for compact, always-on-top multitasking.
+  - Batch URL Downloader modal, Task Scheduler, Download History, Categories rules, Analytics, Settings, and Mini Floating Bar.
 - **Embedded SQLite WAL Database (`node:sqlite`):**
-  - High-performance, zero-external-dependency SQLite persistence for tasks, segments, categories, queues, scheduler, history, and settings.
-  - Auto-migration system dynamically updates table columns without data loss.
+  - Zero-external-dependency persistence for tasks, segments, categories, queues, scheduler, history, and settings with automatic schema migration.
 - **Browser Extension Improvements:**
-  - Context menu actions: *"Download link with TurboGrab"*, *"Download image with TurboGrab"*, and *"Download media with TurboGrab"*.
-  - Protocol v1 standardization with request tracking, origin checks, and rate limiting.
-  - Support for YouTube Shorts and Single Page App (`yt-navigate-finish`) video sniffing.
+  - Context menu actions and Protocol v1 loopback bridge with origin checks and rate limiting.
 
 ### Fixed
-- **Resume File Truncation:** Replaced `'w+'` file open mode with `'r+'` and offset preservation so resumed downloads never overwrite existing downloaded bytes.
-- **Vite Relative Asset Resolution:** Configured `base: './'` to eliminate Electron blank white screen on startup.
-- **Port Conflict (`EADDRINUSE`):** Added process-level single-instance lock and automatic port clearance in `TurboGrab.bat`.
-- **Extension Red Squiggly:** Added `@types/chrome` declarations in `extension/jsconfig.json` and wrapped messaging in `safeSendMessage`.
+- Byte-exact `'r+'` file resumption, Vite `base: './'` production asset loading, and single-instance port lock (`127.0.0.1:48123`).
 
 ---
 
@@ -37,6 +46,5 @@ All notable changes to the TurboGrab ecosystem will be documented in this file.
 
 ### Initial Release
 - Multi-threaded 16-worker HTTP Range accelerator with dynamic work-stealing.
-- YouTube 1080p/4K audio/video stream merger via FFmpeg.
-- Manifest V3 browser extension with floating Genesis Grab-Chip.
-- Native Electron desktop interface with Genesis design system.
+- Manifest V3 browser extension with floating Grab-Chip and native messaging host.
+- Electron desktop workstation interface.

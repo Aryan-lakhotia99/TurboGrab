@@ -109,9 +109,9 @@ function updateTrayTooltip() {
     const speedBps = Number(stats && stats.global_speed_bps) || 0;
     if (active > 0) {
       const speedMb = (speedBps / (1024 * 1024)).toFixed(2);
-      tray.setToolTip(`TurboGrab 1.1 • ${active} active (${speedMb} MB/s) — Background`);
+      tray.setToolTip(`TurboGrab 1.2 • ${active} active (${speedMb} MB/s) — Background`);
     } else {
-      tray.setToolTip(`TurboGrab 1.1 • Running in background (127.0.0.1:${BRIDGE_PORT})`);
+      tray.setToolTip(`TurboGrab 1.2 • Running in background (127.0.0.1:${BRIDGE_PORT})`);
     }
   } catch (_) {}
 }
@@ -835,10 +835,10 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('check-for-updates', async () => {
     return {
-      currentVersion: app.getVersion() || '1.1.0',
-      latestVersion: '1.1.0',
+      currentVersion: app.getVersion() || '1.2.0',
+      latestVersion: '1.2.0',
       updateAvailable: false,
-      releaseNotes: 'TurboEXE 1.1 (Windows) is running the latest production build.',
+      releaseNotes: 'TurboGrab 1.2 (Windows x64) is running the latest production build.',
       releaseDate: new Date().toISOString()
     };
   });

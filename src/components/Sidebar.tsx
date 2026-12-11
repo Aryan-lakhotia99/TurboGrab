@@ -153,7 +153,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </span>
             </div>
             <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-              v1.1
+              v1.2
             </span>
           </div>
 

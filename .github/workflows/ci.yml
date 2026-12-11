@@ -36,6 +36,7 @@ jobs:
       - name: Run Windows engine & browser integration tests
         run: |
           npm test
+          node tests/external_engines.test.cjs
           node tests/swarm_e2e_suite.test.cjs
           node tests/frontend_ui.test.cjs
 

@@ -408,10 +408,15 @@ export const TelegramView: React.FC<TelegramViewProps> = ({
       tgOpts.topicId = batchTopicId.trim();
     }
 
+    const chosenTopic = batchTarget.topics?.find((t) => String(t.id) === batchTopicId.trim());
+    const batchDisplayName = chosenTopic
+      ? `${batchTarget.visible_name} - ${chosenTopic.title}`
+      : batchTarget.visible_name;
+
     try {
       await onStartDownload({
         url: chatUrl,
-        filename: `${batchTarget.visible_name}_telegram`,
+        filename: `${batchDisplayName}_telegram`,
         is_stream: true,
         telegram_opts: tgOpts,
       });
@@ -497,7 +502,7 @@ export const TelegramView: React.FC<TelegramViewProps> = ({
               )}
             </div>
             <p className="text-xs text-muted-foreground mt-0.5 truncate">
-              Download public & private channel videos with isolated session storage and anti-ban throttling
+              Sync authorized public/private channels, groups &amp; saved media locally with FloodWait pacing
             </p>
           </div>
         </div>
@@ -945,7 +950,7 @@ export const TelegramView: React.FC<TelegramViewProps> = ({
               </Badge>
               <Badge variant="outline" className="text-[11px] gap-1">
                 <ShieldCheck className="h-3 w-3 text-primary" />
-                Safe Anti-Ban Throttling ON
+                FloodWait Rate-Limit Pacing ON
               </Badge>
             </div>
 
@@ -1029,15 +1034,34 @@ export const TelegramView: React.FC<TelegramViewProps> = ({
 
               <div className="space-y-1.5">
                 <label className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  Topic ID (Optional)
+                  Forum Topic {batchTarget?.topics?.length ? `(${batchTarget.topics.length})` : '(Optional)'}
                 </label>
-                <Input
-                  type="number"
-                  placeholder="Forum topic ID"
-                  value={batchTopicId}
-                  onChange={(e) => setBatchTopicId(e.target.value)}
-                  className="h-8 text-xs font-mono tabular-nums"
-                />
+                {batchTarget?.topics && batchTarget.topics.length > 0 ? (
+                  <Select
+                    value={batchTopicId || '__all__'}
+                    onValueChange={(v) => setBatchTopicId(v === '__all__' ? '' : v)}
+                  >
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue placeholder="All Topics" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-60">
+                      <SelectItem value="__all__">All Topics (Full Group)</SelectItem>
+                      {batchTarget.topics.map((topic) => (
+                        <SelectItem key={topic.id} value={String(topic.id)}>
+                          {topic.title} (#{topic.id})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <Input
+                    type="number"
+                    placeholder="Forum topic ID"
+                    value={batchTopicId}
+                    onChange={(e) => setBatchTopicId(e.target.value)}
+                    className="h-8 text-xs font-mono tabular-nums"
+                  />
+                )}
               </div>
             </div>
 

@@ -783,11 +783,15 @@ class DownloadManager {
     try {
       const items = db.getAllDownloads();
       for (const item of items) {
-        if (item.status === 'downloading' || item.status === 'demuxing') {
+        const wasInterrupted = item.status === 'downloading' || item.status === 'demuxing';
+        if (wasInterrupted) {
           item.status = 'paused';
         }
         item.speed_bps = 0;
         this.downloads.set(item.id, item);
+        if (wasInterrupted) {
+          this.saveTask(item);
+        }
       }
     } catch (e) {
       console.warn('[TurboGrab DB Load Error]:', e.message);
@@ -817,9 +821,24 @@ class DownloadManager {
     };
   }
 
-  findDuplicate(url, filename) {
+  findDuplicate(url, filename, telegramOpts = null) {
+    const normalizeOpts = (o) => {
+      if (!o || typeof o !== 'object') return '';
+      return JSON.stringify({
+        chatId: o.chatId || '',
+        topicId: o.topicId || '',
+        rangeFrom: o.rangeFrom || '',
+        rangeTo: o.rangeTo || '',
+        latestLimit: o.latestLimit || '',
+        filter: o.filter || ''
+      });
+    };
+    const incomingKey = normalizeOpts(telegramOpts);
     for (const item of this.downloads.values()) {
       if (item.url === url && item.status !== 'error') {
+        if (telegramOpts || item.telegram_opts) {
+          if (normalizeOpts(item.telegram_opts) !== incomingKey) continue;
+        }
         return { isDuplicate: true, existingId: item.id, status: item.status };
       }
     }
@@ -983,7 +1002,7 @@ class DownloadManager {
     } catch (_) {}
 
     if (url && dupDetectionEnabled) {
-      const duplicate = this.findDuplicate(url, filename);
+      const duplicate = this.findDuplicate(url, filename, params.telegram_opts || null);
       if (duplicate.isDuplicate && (duplicate.status === 'downloading' || duplicate.status === 'queued')) {
         console.log(`[Deduplication]: Reusing active task ${duplicate.existingId} for ${url}`);
         return duplicate.existingId;
@@ -1039,10 +1058,12 @@ class DownloadManager {
       resolvedDest.category = catInfo.category;
       if (!explicitFolder && !destination_path) {
         const isBatchChannel = !(route.telegram && route.telegram.isSinglePost);
+        const topicSuffix = params.telegram_opts && params.telegram_opts.topicId ? `_topic_${params.telegram_opts.topicId}` : '';
+        const folderBase = sanitizeFilename(`${filename}${topicSuffix}`, 'Telegram');
         const batchDir = isBatchChannel
-          ? path.join(catInfo.folder, sanitizeFilename(filename, 'Telegram'))
+          ? path.join(catInfo.folder, folderBase)
           : catInfo.folder;
-        resolvedDest.destPath = path.join(batchDir, sanitizeFilename(filename, 'Telegram'));
+        resolvedDest.destPath = path.join(batchDir, folderBase);
       }
     }
 

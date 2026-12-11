@@ -95,10 +95,17 @@ function mapYtDlpError(stderrText, exitCode) {
       isFatal: true
     };
   }
-  if (lower.includes('private video') || lower.includes('sign in to confirm your age') || lower.includes('login_required')) {
+  if (
+    lower.includes('private video') ||
+    lower.includes('sign in to confirm') ||
+    lower.includes('login_required') ||
+    lower.includes('members-only') ||
+    lower.includes('join this channel')
+  ) {
     return {
-      message: 'Video is private or requires account authentication.',
-      isFatal: true
+      message: 'Video is private, members-only, or requires account authentication.',
+      isFatal: true,
+      needsAuth: true
     };
   }
   if (lower.includes('video unavailable') || lower.includes('this live event will begin') || lower.includes('404')) {
@@ -114,10 +121,16 @@ function mapYtDlpError(stderrText, exitCode) {
     };
   }
 
-  const tail = raw.split(/\r?\n/).filter(Boolean).slice(-2).join(' ').slice(-280);
+  const meaningfulLines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !/^(Deprecated Feature:|WARNING:|as a header is a potential security risk|they will be scoped|Please consider loading cookies)/i.test(l));
+  const errLines = meaningfulLines.filter((l) => /^ERROR:/i.test(l));
+  const chosen = (errLines.length > 0 ? errLines : meaningfulLines).slice(-2).join(' ').slice(-280);
   return {
-    message: `yt-dlp failed (exit ${exitCode})${tail ? `: ${tail}` : ''}`,
-    isFatal: false
+    message: `yt-dlp failed (exit ${exitCode})${chosen ? `: ${chosen}` : ''}`,
+    isFatal: false,
+    needsAuth: false
   };
 }
 
@@ -286,7 +299,7 @@ function buildFormatArgs(quality, stagingDir) {
 
   // Automatic best MP4-compatible video+audio unless user explicitly chose a lower height cap
   const formatSelector = targetHeight && targetHeight !== '1080' && targetHeight !== '2160'
-    ? `bv*[height<=${targetHeight}][ext=mp4]+ba[ext=m4a]/b[height<=${targetHeight}][ext=mp4]/bv*[height<=${targetHeight}]+ba/b`
+    ? `bv*[height<=${targetHeight}][ext=mp4]+ba[ext=m4a]/b[height<=${targetHeight}][ext=mp4]/bv*[height<=${targetHeight}]+ba/b[height<=${targetHeight}]/bv*+ba/b`
     : 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b';
 
   return {
@@ -297,6 +310,133 @@ function buildFormatArgs(quality, stagingDir) {
       '-o', stagedTemplate
     ]
   };
+}
+
+function buildYtDlpRunArgs({
+  url,
+  fmtArgs,
+  ffmpegPath,
+  jsRuntime,
+  item,
+  includeCookies = false,
+  useEjsRemote = false
+}) {
+  const args = [
+    '--newline',
+    '--no-playlist',
+    '--continue',
+    '--no-warnings',
+    '--progress-template', PROGRESS_TEMPLATE
+  ];
+  if (ffmpegPath && ffmpegPath !== 'ffmpeg') {
+    args.push('--ffmpeg-location', path.dirname(ffmpegPath));
+  }
+  if (jsRuntime && Array.isArray(jsRuntime.cliArgs)) {
+    args.push(...jsRuntime.cliArgs);
+  }
+  if (useEjsRemote) {
+    args.push('--remote-components', 'ejs:github');
+  }
+  // Never pass YouTube cookies on the initial attempt (global Cookie headers force YouTube SABR-only
+  // mode which drops video/audio formats); only send cookies if an authenticated fallback is requested.
+  if (includeCookies && item && item.cookies) {
+    args.push('--add-header', `Cookie:${item.cookies}`);
+  }
+  if (item && item.referrer) args.push('--referer', item.referrer);
+  if (item && item.user_agent) args.push('--user-agent', item.user_agent);
+  args.push(...fmtArgs, url);
+  return args;
+}
+
+function runYtDlpSpawn({ binPath, args, isAudioOnly, item, abortCtrl }) {
+  return new Promise((resolve, reject) => {
+    const proc = spawnHidden(binPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderrBuf = '';
+    let settled = false;
+
+    const onAbort = () => {
+      killWithEscalation(proc);
+      if (!settled) {
+        settled = true;
+        reject(new Error('Paused'));
+      }
+    };
+    if (abortCtrl.signal.aborted) {
+      onAbort();
+      return;
+    }
+    abortCtrl.signal.addEventListener('abort', onAbort, { once: true });
+
+    const baseResumeOffset = item.downloaded_bytes || 0;
+    const handleOutputChunk = (chunk) => {
+      const lines = chunk.toString().split(/\r?\n/);
+      for (const line of lines) {
+        const parsed = parseYtDlpOutputLine(line);
+        if (!parsed) continue;
+        if (parsed.phase === 'demuxing') {
+          item.status = 'demuxing';
+          item.speed_bps = 0;
+          continue;
+        }
+        if (parsed.title && (!item.filename || item.filename.startsWith('video_') || item.filename === 'watch')) {
+          const safeTitle = parsed.title.replace(/[\\/:*?"<>|]/g, '_').trim();
+          if (safeTitle) {
+            const ext = isAudioOnly ? '.mp3' : '.mp4';
+            item.filename = safeTitle.endsWith(ext) ? safeTitle : `${safeTitle}${ext}`;
+          }
+        }
+        if (parsed.totalBytes > 0) {
+          item.total_bytes = Math.max(item.total_bytes || 0, parsed.totalBytes);
+        }
+        if (parsed.downloadedBytes > 0) {
+          item.downloaded_bytes = Math.max(baseResumeOffset, parsed.downloadedBytes);
+        }
+        if (Number.isFinite(parsed.speedBps)) {
+          item.speed_bps = parsed.speedBps;
+        }
+        if (Number.isFinite(parsed.etaSeconds)) {
+          item.eta_seconds = parsed.etaSeconds;
+        }
+        if (Array.isArray(item.segments) && item.segments.length > 0 && parsed.pct >= 0) {
+          const completedChunks = Math.floor((parsed.pct / 100) * item.segments.length);
+          item.segments.forEach((seg, idx) => {
+            seg.is_completed = idx < completedChunks;
+          });
+        }
+      }
+    };
+
+    proc.stdout.on('data', handleOutputChunk);
+    proc.stderr.on('data', (chunk) => {
+      const str = chunk.toString();
+      if (stderrBuf.length < 4096) stderrBuf += str;
+      handleOutputChunk(chunk);
+    });
+
+    proc.on('error', (err) => {
+      abortCtrl.signal.removeEventListener('abort', onAbort);
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+
+    proc.on('close', (code) => {
+      abortCtrl.signal.removeEventListener('abort', onAbort);
+      if (settled) return;
+      settled = true;
+      if (code === 0) {
+        resolve();
+      } else {
+        const mapped = mapYtDlpError(stderrBuf, code);
+        const err = new Error(mapped.message);
+        err.isFatal = mapped.isFatal;
+        err.needsAuth = mapped.needsAuth;
+        err.rawStderr = stderrBuf;
+        reject(err);
+      }
+    });
+  });
 }
 
 async function downloadWithYtDlp({
@@ -310,116 +450,48 @@ async function downloadWithYtDlp({
 }) {
   engineManager.beginJob('ytdlp');
   try {
-    const { ytdlpPath, ffmpegPath, jsRuntime } = await resolveYtDlpEnv(engineManager, { needFfmpeg: true });
+    let { ytdlpPath, ffmpegPath, jsRuntime } = await resolveYtDlpEnv(engineManager, { needFfmpeg: true });
     if (abortCtrl.signal.aborted) throw new Error('Paused');
 
     if (!fs.existsSync(stagingDir)) fs.mkdirSync(stagingDir, { recursive: true });
     const { isAudioOnly, args: fmtArgs } = buildFormatArgs(item.quality, stagingDir);
 
-    const args = [
-      '--newline',
-      '--no-playlist',
-      '--continue',
-      '--no-warnings',
-      '--progress-template', PROGRESS_TEMPLATE
-    ];
-    if (ffmpegPath && ffmpegPath !== 'ffmpeg') {
-      args.push('--ffmpeg-location', path.dirname(ffmpegPath));
-    }
-    if (jsRuntime && Array.isArray(jsRuntime.cliArgs)) {
-      args.push(...jsRuntime.cliArgs);
-    }
-    if (item.cookies) args.push('--add-header', `Cookie:${item.cookies}`);
-    if (item.referrer) args.push('--referer', item.referrer);
-    if (item.user_agent) args.push('--user-agent', item.user_agent);
-    args.push(...fmtArgs, url);
+    const runAttempt = async (binPath, { includeCookies = false, useEjsRemote = false } = {}) => {
+      const args = buildYtDlpRunArgs({
+        url,
+        fmtArgs,
+        ffmpegPath,
+        jsRuntime,
+        item,
+        includeCookies,
+        useEjsRemote
+      });
+      await runYtDlpSpawn({ binPath, args, isAudioOnly, item, abortCtrl });
+    };
 
-    await new Promise((resolve, reject) => {
-      const proc = spawnHidden(ytdlpPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-      let stderrBuf = '';
-      let settled = false;
+    try {
+      await runAttempt(ytdlpPath, { includeCookies: false, useEjsRemote: false });
+    } catch (firstErr) {
+      if (abortCtrl.signal.aborted || firstErr.message === 'Paused') throw firstErr;
 
-      const onAbort = () => {
-        killWithEscalation(proc);
-        if (!settled) {
-          settled = true;
-          reject(new Error('Paused'));
+      // Fallback A: Private / age-gated / members-only video that genuinely requires browser cookies
+      if (firstErr.needsAuth && item && item.cookies) {
+        await runAttempt(ytdlpPath, { includeCookies: true, useEjsRemote: false });
+      } else if (
+        /requested format is not available|n challenge|unable to extract|http error 403/i.test(String(firstErr.message || firstErr.rawStderr || ''))
+      ) {
+        // Fallback B: Ensure latest managed yt-dlp.exe in AppData and enable ejs challenge component
+        if (typeof engineManager.ensureManagedBinary === 'function') {
+          try {
+            const managedBin = await engineManager.ensureManagedBinary('ytdlp');
+            if (managedBin) ytdlpPath = managedBin;
+          } catch (_) {}
         }
-      };
-      if (abortCtrl.signal.aborted) {
-        onAbort();
-        return;
+        await runAttempt(ytdlpPath, { includeCookies: false, useEjsRemote: true });
+      } else {
+        throw firstErr;
       }
-      abortCtrl.signal.addEventListener('abort', onAbort, { once: true });
-
-      const baseResumeOffset = item.downloaded_bytes || 0;
-      const handleOutputChunk = (chunk) => {
-        const lines = chunk.toString().split(/\r?\n/);
-        for (const line of lines) {
-          const parsed = parseYtDlpOutputLine(line);
-          if (!parsed) continue;
-          if (parsed.phase === 'demuxing') {
-            item.status = 'demuxing';
-            item.speed_bps = 0;
-            continue;
-          }
-          if (parsed.title && (!item.filename || item.filename.startsWith('video_') || item.filename === 'watch')) {
-            const safeTitle = parsed.title.replace(/[\\/:*?"<>|]/g, '_').trim();
-            if (safeTitle) {
-              const ext = isAudioOnly ? '.mp3' : '.mp4';
-              item.filename = safeTitle.endsWith(ext) ? safeTitle : `${safeTitle}${ext}`;
-            }
-          }
-          if (parsed.totalBytes > 0) {
-            item.total_bytes = Math.max(item.total_bytes || 0, parsed.totalBytes);
-          }
-          if (parsed.downloadedBytes > 0) {
-            item.downloaded_bytes = Math.max(baseResumeOffset, parsed.downloadedBytes);
-          }
-          if (Number.isFinite(parsed.speedBps)) {
-            item.speed_bps = parsed.speedBps;
-          }
-          if (Number.isFinite(parsed.etaSeconds)) {
-            item.eta_seconds = parsed.etaSeconds;
-          }
-          if (Array.isArray(item.segments) && item.segments.length > 0 && parsed.pct >= 0) {
-            const completedChunks = Math.floor((parsed.pct / 100) * item.segments.length);
-            item.segments.forEach((seg, idx) => {
-              seg.is_completed = idx < completedChunks;
-            });
-          }
-        }
-      };
-
-      proc.stdout.on('data', handleOutputChunk);
-      proc.stderr.on('data', (chunk) => {
-        const str = chunk.toString();
-        if (stderrBuf.length < 4096) stderrBuf += str;
-        handleOutputChunk(chunk);
-      });
-
-      proc.on('error', (err) => {
-        abortCtrl.signal.removeEventListener('abort', onAbort);
-        if (!settled) {
-          settled = true;
-          reject(err);
-        }
-      });
-
-      proc.on('close', (code) => {
-        abortCtrl.signal.removeEventListener('abort', onAbort);
-        if (settled) return;
-        settled = true;
-        if (code === 0) {
-          resolve();
-        } else {
-          const mapped = mapYtDlpError(stderrBuf, code);
-          const err = new Error(mapped.message);
-          err.isFatal = mapped.isFatal;
-          reject(err);
-        }
-      });
-    });
+    }
 
     const expectedFile = path.join(stagingDir, isAudioOnly ? 'ytdlp_audio.mp3' : 'ytdlp_video.mp4');
     if (fs.existsSync(expectedFile)) {
@@ -442,6 +514,8 @@ module.exports = {
   PROGRESS_TEMPLATE,
   parseYtDlpOutputLine,
   mapYtDlpError,
+  buildFormatArgs,
+  buildYtDlpRunArgs,
   probeFormatsViaYtDlp,
   expandPlaylistViaYtDlp,
   downloadWithYtDlp

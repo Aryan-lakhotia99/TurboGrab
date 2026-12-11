@@ -48,7 +48,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const res = await api.checkForUpdates();
       setUpdateStatus(`Version ${res.currentVersion} · ${res.releaseNotes}`);
     } catch {
-      setUpdateStatus('TurboGrab is running the latest release (v1.1.0).');
+      setUpdateStatus('TurboGrab is running the latest release (v1.2.0).');
     } finally {
       setIsCheckingUpdate(false);
     }
@@ -265,7 +265,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <div className="p-2.5 rounded-md border border-border bg-background space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="font-mono text-[11px] text-foreground">v1.1.0 (Windows x64)</span>
+                  <span className="font-mono text-[11px] text-foreground">v1.2.0 (Windows x64)</span>
                   <Button
                     type="button"
                     variant="outline"

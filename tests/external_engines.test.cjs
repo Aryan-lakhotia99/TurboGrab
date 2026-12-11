@@ -167,7 +167,36 @@ async function runTests() {
 
     assert.strictEqual(ytdlpWorker.mapYtDlpError('ERROR: This video is DRM protected (Widevine)', 1).isFatal, true);
     assert.match(ytdlpWorker.mapYtDlpError('ERROR: Private video. Sign in if you have been granted access', 1).message, /private/i);
-    console.log('  ✓ yt-dlp structured & fallback progress parsing and DRM/private error mapping verified');
+    assert.strictEqual(ytdlpWorker.mapYtDlpError('ERROR: Sign in to confirm your age', 1).needsAuth, true);
+    const cleanedNoiseErr = ytdlpWorker.mapYtDlpError(
+      'Deprecated Feature: Passing cookies as a header is a potential security risk\nWARNING: Only images are available\nERROR: [youtube] xyz: Requested format is not available',
+      1
+    );
+    assert(!cleanedNoiseErr.message.includes('security risk'), 'mapYtDlpError should strip leading cookie warning noise');
+    assert(cleanedNoiseErr.message.includes('Requested format is not available'));
+
+    const ytDefaultArgs = ytdlpWorker.buildYtDlpRunArgs({
+      url: 'https://www.youtube.com/watch?v=DoH2Gok9jsM',
+      fmtArgs: ['-f', 'best', '-o', 'out.mp4'],
+      ffmpegPath: null,
+      jsRuntime: { cliArgs: ['--js-runtimes', 'node:node.exe'] },
+      item: { cookies: 'SID=secret; LOGIN_INFO=abc', referrer: 'https://www.youtube.com/watch?v=DoH2Gok9jsM', user_agent: 'Mozilla/5.0' },
+      includeCookies: false,
+      useEjsRemote: false
+    });
+    assert(!ytDefaultArgs.includes('--add-header'), 'Initial YouTube yt-dlp run must NOT forward browser Cookie header (causes SABR format drop)');
+    const ytAuthFallbackArgs = ytdlpWorker.buildYtDlpRunArgs({
+      url: 'https://www.youtube.com/watch?v=DoH2Gok9jsM',
+      fmtArgs: ['-f', 'best', '-o', 'out.mp4'],
+      ffmpegPath: null,
+      jsRuntime: null,
+      item: { cookies: 'SID=secret' },
+      includeCookies: true,
+      useEjsRemote: true
+    });
+    assert(ytAuthFallbackArgs.includes('--add-header') && ytAuthFallbackArgs.includes('Cookie:SID=secret'));
+    assert(ytAuthFallbackArgs.includes('--remote-components') && ytAuthFallbackArgs.includes('ejs:github'));
+    console.log('  ✓ yt-dlp structured & fallback progress, cookie-free default, and DRM/private error mapping verified');
 
     // ------------------------------------------------------------------
     // 3. tdl Anti-Ban Flags, FloodWait, Validation & Queue Isolation
@@ -210,6 +239,22 @@ async function runTests() {
     await assert.rejects(() => dm.fetchFollowingRedirects('https://web.telegram.org/k/#@ChaiAurCodeCourse', 'HEAD', {}, {}, new AbortController().signal), /HTTP_BLOCKED_TELEGRAM/);
     await assert.rejects(() => dm.startDownload({ url: 'https://t.me/ChaiAurCodeCourse' }), /TELEGRAM_AUTH_REQUIRED/);
     await assert.rejects(() => dm.startDownload({ url: 'https://t.me/+InviteHashXYZ' }), /invite link/i);
+    // Distinct Telegram topics on the same group URL must not collide in findDuplicate
+    dm.downloads.set('tg_topic_1', {
+      id: 'tg_topic_1',
+      url: 'https://t.me/c/2504334675',
+      status: 'downloading',
+      telegram_opts: { chatId: '2504334675', topicId: '49', filter: 'videos' }
+    });
+    assert.strictEqual(
+      dm.findDuplicate('https://t.me/c/2504334675', 'Topic2', { chatId: '2504334675', topicId: '14194', filter: 'videos' }).isDuplicate,
+      false
+    );
+    assert.strictEqual(
+      dm.findDuplicate('https://t.me/c/2504334675', 'Topic1', { chatId: '2504334675', topicId: '49', filter: 'videos' }).isDuplicate,
+      true
+    );
+    dm.downloads.delete('tg_topic_1');
     delete process.env.TURBOGRAB_TDL_STORAGE_DIR;
     dm.dispose();
 

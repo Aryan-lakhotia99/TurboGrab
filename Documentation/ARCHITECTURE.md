@@ -1,70 +1,69 @@
 # TurboGrab Technical Architecture
 
-TurboGrab is engineered as a decoupled, multi-process desktop acceleration ecosystem consisting of four primary subsystems:
+TurboGrab (`v1.2.0`) is engineered as a decoupled, local-first multi-engine desktop workstation consisting of four primary subsystems:
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                    Browser Layer (MV3)                          │
-│  - background.js (Interceptor, Context Menu, WS Client)         │
-│  - content.js (Genesis Grab-Chip, Media Sniffer, SPA tracker)   │
-└───────────────────────────────┬─────────────────────────────────┘
-                                │ WebSocket (127.0.0.1:48123)
-                                ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                   Electron Main Process                         │
-│  - wsServer.cjs (Protocol v1, Origin Check, Rate Limiter)       │
-│  - main.cjs (Single-instance Lock, Window Management, IPC)      │
-│  - preload.cjs (Context Isolation, Safe API Bridge)             │
-└───────────────────────────────┬─────────────────────────────────┘
-                                │ Direct In-Process Engine Calls
-                                ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                   Engine & Storage Layer                        │
-│  - downloadManager.cjs (16-thread work-stealing Range engine)   │
-│  - streamDemuxer.cjs (HLS/DASH segmenter, FFmpeg multiplexer)   │
-│  - db.cjs (Zero-dependency SQLite WAL Database)                 │
-└───────────────────────────────┬─────────────────────────────────┘
-                                │ IPC Events (750ms Telemetry)
-                                ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                   React 18 Genesis UI                           │
-│  - 13-View Sidebar Navigation & Active Queue Dashboard          │
-│  - 16-Segment Thread Heatmaps & Detail Inspection Drawer        │
-│  - Modals: Batch URL, Scheduler, Bandwidth Throttle, Sniffer    │
-└─────────────────────────────────────────────────────────────────┘
+```text
+┌──────────────────────────────────────────────────────────────────────┐
+│                      Browser Layer (MV3)                             │
+│  - Standard HTTP/HTTPS interception & HLS media sniffer only         │
+│  - Isolated from Telegram workflows (`extension/`)                   │
+└────────────────────────────────┬─────────────────────────────────────┘
+                                 │ WebSocket (127.0.0.1:48123) / Native Host
+                                 ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│                   Electron Main & Preload                            │
+│  - main.cjs (Single-instance lock, tray, window lifecycle, IPC)      │
+│  - preload.cjs (Sandboxed contextBridge API surface)                 │
+└────────────────────────────────┬─────────────────────────────────────┘
+                                 │ Direct Engine Dispatch
+                                 ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│               Unified Engine & Storage Layer                         │
+│  - urlRouter.cjs (HTTP Range / YouTube / Telegram classification)    │
+│  - downloadManager.cjs (16-thread work-stealing HTTP Range + WS)     │
+│  - ytdlpWorker.cjs + streamDemuxer.cjs (YouTube 4K, HLS, FFmpeg)     │
+│  - tdlWorker.cjs + telegramAuth.cjs (Serialized Telegram MTProto)    │
+│  - engineManager.cjs (On-demand yt-dlp & tdl binary lock-safe swaps) │
+│  - db.cjs (Embedded node:sqlite WAL database)                        │
+└────────────────────────────────┬─────────────────────────────────────┘
+                                 │ IPC Events & State Polling
+                                 ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│               React 18 + Tailwind + shadcn/ui                        │
+│  - DownloadQueueTable, DetailDrawer (16-segment heatmap)             │
+│  - Telegram Hub (OTP/QR auth, public/private/personal archive sync)  │
+│  - Browser Integration Hub, Analytics, Rules, Scheduler, Settings    │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 1. Multi-Threaded Range Engine & Dynamic Work-Stealing
+## 1. Multi-Threaded HTTP Range Engine & Dynamic Work-Stealing
 
 ### Segment Division
-When an HTTP URL supports `Accept-Ranges: bytes` and `Content-Length > 1MB`, the engine divides the total bytes $L$ into $N$ equal chunks (default $N = 16$):
+When an HTTP URL supports `Accept-Ranges: bytes` and `Content-Length > 1MB`, `downloadManager.cjs` divides total bytes into $N$ balanced chunks (up to 16 connections):
 $$\text{Chunk Size} = \left\lceil \frac{L}{N} \right\rceil$$
 
-### Dynamic Work-Stealing
-When worker $i$ finishes its assigned range (`current >= end`), it inspects all other workers to find victim $v$ with the maximum remaining bytes:
-$$\text{Remaining}_v = \text{End}_v - \text{Current}_v$$
-If $\text{Remaining}_v > 512\text{ KB}$, the remaining byte range is split in half at the midpoint:
-$$M = \text{Current}_v + \left\lfloor \frac{\text{End}_v - \text{Current}_v}{2} \right\rfloor$$
-Worker $v$'s end is truncated to $M$, and worker $i$ adopts range $[M + 1, \text{End}_v]$. This prevents the "tail latency" problem where 15 threads wait idle while 1 slow thread finishes.
-
-### Non-Destructive Resumption
-Unlike naive downloaders that truncate files on start (`'w+'`), TurboGrab uses `'r+'` mode on existing files, reading saved chunk offsets directly from SQLite and resuming from byte $B_{\text{saved}}$.
+### Dynamic Work-Stealing & Non-Destructive Resume
+- Idle workers split remaining ranges of slower active segments at the midpoint to eliminate tail latency.
+- Resumed transfers open partial files in `'r+'` mode with SQLite WAL segment offset tracking and `ETag` verification.
 
 ---
 
-## 2. YouTube & Stream Multiplexing Pipeline
+## 2. YouTube (`yt-dlp`) & Adaptive Stream Pipeline
 
-* **YouTube Separation:** High-definition video (1080p, 1440p, 4K) on YouTube does not come pre-muxed with audio. TurboGrab fetches separate video and audio streams via `@distube/ytdl-core`.
-* **Zero-Copy Piping:** Video and audio streams are piped simultaneously into **FFmpeg 9.0.2** using OS pipes (`pipe:3` and `pipe:4`) with `-c:v copy -c:a aac`. Muxing occurs directly as bytes arrive without intermediate temporary disk files.
-* **HLS / DASH:** For adaptive manifests, playlist variants are parsed, media segments are fetched in bounded parallel batches, and concatenated using FFmpeg concat protocols.
+- **YouTube & Video Sites:** `ytdlpWorker.cjs` executes the locally managed `yt-dlp` binary (`windowsHide: true`), parses structured progress and ETA metrics, and avoids deprecated Node extractors.
+- **HLS & Stream Muxing:** `streamDemuxer.cjs` probes `.m3u8` master playlists and orchestrates FFmpeg audio/video muxing (`-c:v copy -c:a aac`).
 
 ---
 
-## 3. SQLite Persistence & Schema WAL
+## 3. Authorized Telegram Sync (`tdl`) & Session Isolation
 
-State is maintained in `~/.turbograb/turbograb.db` using Node.js native `node:sqlite`:
-* **WAL Mode:** Write-Ahead Logging (`PRAGMA journal_mode = WAL`) enables non-blocking concurrent reads and atomic writes.
-* **Tables:** `downloads`, `download_segments`, `download_categories`, `download_queues`, `scheduled_tasks`, `application_settings`, and `download_history`.
-* **Auto-Migration:** Schema versioning dynamically inspects `PRAGMA table_info` and applies missing column definitions on startup without data loss.
+- **Decoupled Storage & Auth:** `telegramAuth.cjs` and `tdlWorker.cjs` store local BoltDB credentials exclusively in `%APPDATA%\TurboGrab\tdl_storage` (`-n turbograb`), supporting in-app OTP/2FA, QR linking, and optional desktop `tdata` import.
+- **Flood-Safe Concurrency:** Only one Telegram batch executes at a time (`maxConcurrentTelegramJobs = 1`) using balanced connections (`-t 8 -l 1 --pool 8 --delay 500ms`), `--continue` partial `.tmp` preservation, `~ETA` parsing, `FloodWait` countdown detection, and a 90s progress watchdog with lock cleanup.
+
+---
+
+## 4. SQLite Persistence (`node:sqlite` WAL)
+
+State is stored locally inside `%APPDATA%\TurboGrab\turbograb.db` (and legacy `~/.turbograb/` paths resolved via `appPaths.cjs`) using built-in `node:sqlite` in `WAL` mode across `downloads`, `download_segments`, `download_categories`, `download_queues`, `scheduled_tasks`, `application_settings`, and `download_history`.
