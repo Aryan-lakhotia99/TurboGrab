@@ -49,10 +49,8 @@ jobs:
           $extZip = Get-Item $extZipPath -ErrorAction Stop
           if ($extZip.Length -lt 1000) { throw "Extension archive invalid ($($extZip.Length) bytes)" }
 
-      - name: Publish GitHub Release
+      - name: Generate release notes & checksums
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:GITHUB_REF_NAME
           $repo = $env:GITHUB_REPOSITORY
@@ -94,10 +92,15 @@ jobs:
           $notes = ($notesLines -join "`n").Replace('__TAG__', $tag).Replace('__RAW_BASE__', $rawBase).Replace('__VER__', $ver).Replace('__SETUP_HASH__', $setupHash).Replace('__PORTABLE_HASH__', $portableHash).Replace('__EXT_HASH__', $extHash)
           Set-Content -Path "RELEASE_NOTES.md" -Value $notes -Encoding utf8
 
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $setupPath $portablePath $extZipPath --clobber
-            gh release edit $tag --title "TurboGrab $tag (Windows x64)" --notes-file "RELEASE_NOTES.md" --latest
-          } else {
-            gh release create $tag $setupPath $portablePath $extZipPath --title "TurboGrab $tag (Windows x64)" --notes-file "RELEASE_NOTES.md" --latest
-          }
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: TurboGrab ${{ github.ref_name }} (Windows x64)
+          body_path: RELEASE_NOTES.md
+          make_latest: true
+          files: |
+            release/TurboGrab-Setup-*.exe
+            release/TurboGrab-Portable-*.exe
+            release/TurboGrab-Browser-Extension-*.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
