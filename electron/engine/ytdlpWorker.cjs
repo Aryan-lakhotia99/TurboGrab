@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnHidden } = require('./engineManager.cjs');
+const netPool = require('./netPool.cjs');
 
 const PROGRESS_TEMPLATE =
   'download:TG_PROG|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.title)s';
@@ -180,6 +181,7 @@ function sanitizeFormatSelector(rawSelector) {
 }
 
 async function probeFormatsViaYtDlp(url, engineManager, formatQualityEntryFn) {
+  netPool.preconnectUrl(url, { warmTls: true });
   const { ytdlpPath, jsRuntime } = await resolveYtDlpEnv(engineManager, { needFfmpeg: false });
   const args = ['-J', '--no-playlist', '--no-warnings'];
   if (jsRuntime && Array.isArray(jsRuntime.cliArgs)) {
@@ -401,6 +403,8 @@ function buildYtDlpRunArgs({
     '--no-playlist',
     '--continue',
     '--no-warnings',
+    '--concurrent-fragments', '6',
+    '--http-chunk-size', '10M',
     '--progress-template', PROGRESS_TEMPLATE
   ];
   if (ffmpegPath && ffmpegPath !== 'ffmpeg') {

@@ -4,6 +4,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const appPaths = require('./appPaths.cjs');
+const netPool = require('./netPool.cjs');
 
 function getFFmpegPath() {
   if (process.env.FFMPEG_PATH && fs.existsSync(process.env.FFMPEG_PATH)) {
@@ -446,8 +447,12 @@ class StreamDemuxer {
   }
 
   async fetchPlaylistText(playlistUrl, options = {}, timeoutMs = 30000) {
-    const headers = buildRequestHeaders(options);
-    const resp = await fetch(playlistUrl, {
+    netPool.preconnectUrl(playlistUrl, { warmTls: true });
+    const headers = {
+      'Accept-Encoding': 'gzip, br',
+      ...buildRequestHeaders(options)
+    };
+    const resp = await netPool.fetchWithPool(playlistUrl, {
       headers,
       signal: AbortSignal.timeout(timeoutMs)
     });
@@ -839,7 +844,7 @@ class StreamDemuxer {
       const timeoutCtrl = new AbortController();
       const timer = setTimeout(() => timeoutCtrl.abort(), 30000);
       try {
-        const r = await fetch(segUrl, { headers: reqHeaders, signal: timeoutCtrl.signal });
+        const r = await netPool.fetchWithPool(segUrl, { headers: reqHeaders, signal: timeoutCtrl.signal });
         if (!r.ok) {
           try { await r.body?.cancel(); } catch (_) {}
           const err = new Error(`HTTP ${r.status} fetching stream segment`);
@@ -869,7 +874,10 @@ class StreamDemuxer {
   async downloadTrackSegments(trackPlan, trackTempDir, headers, sharedState, onProgress, cancelCheck, isPausedCheck) {
     fs.mkdirSync(trackTempDir, { recursive: true });
     const segments = trackPlan.segments;
-    const concurrency = 8;
+    const concurrency = 12;
+    if (segments.length > 0 && segments[0].url) {
+      netPool.preconnectUrl(segments[0].url, { warmTls: true });
+    }
     const keyCache = new Map();
     const initCache = new Map();
     const segmentFiles = new Array(segments.length);

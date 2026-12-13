@@ -219,7 +219,23 @@ async function runTests() {
     assert.strictEqual(fmtAudio.isAudioOnly, true);
     assert.strictEqual(fmtAudio.args[1], 'bestaudio/best');
 
-    console.log('  ✓ yt-dlp structured & fallback progress, cookie-free default, quality format mapping, and DRM/private error mapping verified');
+    assert(ytDefaultArgs.includes('--concurrent-fragments') && ytDefaultArgs[ytDefaultArgs.indexOf('--concurrent-fragments') + 1] === '6', 'yt-dlp should pass --concurrent-fragments 6');
+    assert(ytDefaultArgs.includes('--http-chunk-size') && ytDefaultArgs[ytDefaultArgs.indexOf('--http-chunk-size') + 1] === '10M', 'yt-dlp should pass --http-chunk-size 10M');
+    const netPool = require('../electron/engine/netPool.cjs');
+    netPool.recordHostProbePreference('https://cdn.example.com/file.bin', true);
+    assert.strictEqual(netPool.getHostProbePreference('https://cdn.example.com/other.mp4')?.preferRangeGet, true);
+    await new Promise((resolve, reject) => {
+      netPool.cachedLookup('localhost', { all: true }, (err, res1) => {
+        if (err) return reject(err);
+        netPool.cachedLookup('localhost', { all: true }, (err2, res2) => {
+          if (err2) return reject(err2);
+          assert(Array.isArray(res1) && res1.length > 0 && Array.isArray(res2));
+          resolve();
+        });
+      });
+    });
+
+    console.log('  ✓ yt-dlp structured & fallback progress, concurrent fragments, netPool DNS/probe cache, cookie-free default, quality mapping, and error mapping verified');
 
     // ------------------------------------------------------------------
     // 3. tdl Anti-Ban Flags, FloodWait, Validation & Queue Isolation

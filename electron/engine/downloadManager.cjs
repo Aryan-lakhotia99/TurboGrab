@@ -10,10 +10,10 @@ const urlRouter = require('./urlRouter.cjs');
 const appPaths = require('./appPaths.cjs');
 const engineManager = require('./engineManager.cjs');
 const ytdlpWorker = require('./ytdlpWorker.cjs');
+const netPool = require('./netPool.cjs');
 const { tdlWorkerQueue, cleanupOrphanedTmpFiles } = require('./tdlWorker.cjs');
 
-// Node 22/24's built-in fetch (native undici) provides HTTP/1.1 & connection pooling
-// safely without cross-version Agent dispatcher teardown races.
+// Pooled HTTP/2 + Keep-Alive dispatcher with cached DNS & RFC 8305 Happy Eyeballs via netPool.cjs.
 
 const DOWNLOAD_DIR = path.join(os.homedir(), 'Downloads');
 if (!fs.existsSync(DOWNLOAD_DIR)) fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
@@ -197,7 +197,7 @@ async function fetchWithTimeout(targetUrl, options, externalSignal, timeoutMs = 
   }
   const timer = setTimeout(() => timeoutCtrl.abort(new Error(`Request timed out after ${timeoutMs}ms`)), timeoutMs);
   try {
-    return await fetch(targetUrl, { ...options, signal: timeoutCtrl.signal });
+    return await netPool.fetchWithPool(targetUrl, { ...options, signal: timeoutCtrl.signal });
   } finally {
     clearTimeout(timer);
     if (externalSignal) {
@@ -579,6 +579,12 @@ class DownloadManager {
   async probeMediaFormats(rawUrl, options = {}) {
     const url = typeof rawUrl === 'string' ? rawUrl.trim() : '';
     if (!url) throw new Error('Missing URL');
+
+    netPool.preconnectUrl(url, { warmTls: true });
+    if (isYouTubeUrl(url)) {
+      netPool.warmDns('redirector.googlevideo.com');
+      netPool.warmDns('i.ytimg.com');
+    }
 
     const hasCustomAuth = Boolean(options && (options.cookies || options.authorization || options.referrer));
     const cached = !hasCustomAuth ? this.formatProbeCache.get(url) : null;
@@ -1081,6 +1087,10 @@ class DownloadManager {
       if (!hasKnownMediaExt) {
         filename += '.mp4';
       }
+    }
+
+    if (url && !isTdl) {
+      netPool.preconnectUrl(url, { warmTls: false });
     }
 
     const explicitFolder = destination_folder || (destination_path ? path.dirname(destination_path) : null);
@@ -1706,21 +1716,27 @@ class DownloadManager {
     let usedRangeGet = false;
     let cookieJar = new Map();
 
-    // 1. Try HEAD first (following redirects manually to preserve headers safely)
-    try {
-      const headRes = await this.fetchFollowingRedirects(url, 'HEAD', baseHeaders, {}, signal, 15000);
-      probeResp = headRes.response;
-      resolvedUrl = headRes.resolvedUrl;
-      cookieJar = headRes.cookieJar;
-      try { await probeResp.body?.cancel(); } catch (_) {}
-    } catch (err) {
-      if (signal.aborted) throw err;
-      probeResp = null;
+    const hostPref = netPool.getHostProbePreference(url);
+    const skipHeadFastPath = Boolean(hostPref && hostPref.preferRangeGet);
+
+    // 1. Try HEAD first unless per-host cache already learned this host prefers Range GET (saves 1 full RTT)
+    if (!skipHeadFastPath) {
+      try {
+        const headRes = await this.fetchFollowingRedirects(url, 'HEAD', baseHeaders, {}, signal, 15000);
+        probeResp = headRes.response;
+        resolvedUrl = headRes.resolvedUrl;
+        cookieJar = headRes.cookieJar;
+        try { await probeResp.body?.cancel(); } catch (_) {}
+      } catch (err) {
+        if (signal.aborted) throw err;
+        probeResp = null;
+      }
     }
 
     const headStatus = probeResp ? probeResp.status : 0;
     const headContentLength = probeResp ? parseInt(probeResp.headers.get('content-length') || '0', 10) : 0;
     const needsRangeGetFallback =
+      skipHeadFastPath ||
       !probeResp ||
       headStatus === 403 ||
       headStatus === 405 ||
@@ -1729,7 +1745,12 @@ class DownloadManager {
       !Number.isFinite(headContentLength) ||
       headContentLength <= 0;
 
-    // 2. Fallback to GET Range: bytes=0-0 if HEAD failed, returned 403/405/501/4xx/5xx, or lacked Content-Length
+    if (!skipHeadFastPath && !needsRangeGetFallback) {
+      netPool.recordHostProbePreference(url, false);
+      if (resolvedUrl && resolvedUrl !== url) netPool.recordHostProbePreference(resolvedUrl, false);
+    }
+
+    // 2. Direct or fallback GET Range: bytes=0-0
     if (needsRangeGetFallback) {
       usedRangeGet = true;
       const startProbeUrl = resolvedUrl || url;
@@ -1747,6 +1768,22 @@ class DownloadManager {
         cookieJar.set(k, v);
       }
       try { await probeResp.body?.cancel(); } catch (_) {}
+
+      // If fast-path skipped HEAD on a 0-byte resource returning 416, fall back once to HEAD
+      if (skipHeadFastPath && probeResp && probeResp.status === 416) {
+        usedRangeGet = false;
+        const headRes = await this.fetchFollowingRedirects(url, 'HEAD', baseHeaders, {}, signal, 15000);
+        probeResp = headRes.response;
+        resolvedUrl = headRes.resolvedUrl;
+        for (const [k, v] of headRes.cookieJar.entries()) {
+          cookieJar.set(k, v);
+        }
+        try { await probeResp.body?.cancel(); } catch (_) {}
+        netPool.recordHostProbePreference(url, false);
+      } else if (!skipHeadFastPath && probeResp && (probeResp.status === 200 || probeResp.status === 206)) {
+        netPool.recordHostProbePreference(url, true);
+        if (resolvedUrl && resolvedUrl !== url) netPool.recordHostProbePreference(resolvedUrl, true);
+      }
     }
 
     if (!probeResp || (probeResp.status !== 200 && probeResp.status !== 206)) {
