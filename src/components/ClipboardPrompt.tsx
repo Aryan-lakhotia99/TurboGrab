@@ -38,7 +38,8 @@ export const ClipboardPrompt: React.FC<ClipboardPromptProps> = ({
             clean.endsWith('.mp4') || clean.endsWith('.mkv') || clean.endsWith('.iso') ||
             clean.endsWith('.exe') || clean.endsWith('.msi') || clean.endsWith('.pdf') ||
             clean.endsWith('.m3u8') || clean.endsWith('.mpd') ||
-            text.includes('youtube.com/watch') || text.includes('youtu.be/');
+            text.includes('youtube.com/watch') || text.includes('youtube.com/shorts/') ||
+            text.includes('youtube.com/live/') || text.includes('youtu.be/');
 
           if (isDownloadable && !cancelled) {
             lastCopiedRef.current = text;

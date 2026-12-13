@@ -33,6 +33,8 @@ interface NewDownloadModalProps {
   initialAuthorization?: string;
   initialIsStream?: boolean;
   initialQuality?: string;
+  initialFormats?: StreamOption[];
+  initialMaxQualityLabel?: string;
   onClose: () => void;
   onStartDownload: (params: StartDownloadParams) => Promise<void> | void;
   isDark?: boolean;
@@ -40,8 +42,49 @@ interface NewDownloadModalProps {
 
 interface StreamOption {
   value: string;
+  height?: number;
   badge: string;
   label: string;
+  isAudio?: boolean;
+  type?: 'video' | 'audio';
+  formatSelector?: string;
+  sizeLabel?: string;
+  fps?: number;
+  isMax?: boolean;
+}
+
+function isProbeableMediaUrl(rawUrl: string): boolean {
+  const val = (rawUrl || '').trim();
+  if (!val) return false;
+  try {
+    const u = new URL(val);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    const lower = val.toLowerCase();
+    if (lower.includes('.m3u8') || lower.includes('.mpd')) return true;
+    const host = u.hostname.toLowerCase();
+    const p = u.pathname.toLowerCase();
+    if (host === 'youtu.be') return p.length > 1;
+    if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
+      return p.startsWith('/watch') || p.startsWith('/shorts/') || p.startsWith('/live/') || p.startsWith('/embed/');
+    }
+    return (
+      host.includes('vimeo.com') ||
+      host.includes('twitch.tv') ||
+      host.includes('dailymotion.com') ||
+      host.includes('tiktok.com') ||
+      host.includes('instagram.com') ||
+      host.includes('twitter.com') ||
+      host.includes('x.com') ||
+      host.includes('reddit.com') ||
+      host.includes('facebook.com') ||
+      host.includes('bilibili.com') ||
+      host.includes('kick.com') ||
+      host.includes('rumble.com') ||
+      host.includes('soundcloud.com')
+    );
+  } catch {
+    return false;
+  }
 }
 
 function detectMimeLabel(rawUrl: string, filename: string, isStream: boolean): string {
@@ -81,6 +124,8 @@ export const NewDownloadModal: React.FC<NewDownloadModalProps> = ({
   initialAuthorization,
   initialIsStream,
   initialQuality,
+  initialFormats,
+  initialMaxQualityLabel,
   onClose,
   onStartDownload,
 }) => {
@@ -90,7 +135,10 @@ export const NewDownloadModal: React.FC<NewDownloadModalProps> = ({
   const [isStream, setIsStream] = useState(false);
   const [quality, setQuality] = useState(initialQuality || '');
   const [streamFormats, setStreamFormats] = useState<StreamOption[]>([]);
+  const [probedMaxLabel, setProbedMaxLabel] = useState('');
   const [isProbing, setIsProbing] = useState(false);
+  const probeSeqRef = React.useRef(0);
+  const probedUrlRef = React.useRef('');
   const [connections, setConnections] = useState(16);
   const [mode, setMode] = useState<'normal' | 'high_speed' | 'smart'>('smart');
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -102,12 +150,15 @@ export const NewDownloadModal: React.FC<NewDownloadModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const resetFields = () => {
+    probeSeqRef.current += 1;
+    probedUrlRef.current = '';
     setUrl('');
     setFilename('');
     setDestinationFolder('');
     setIsStream(false);
     setQuality('');
     setStreamFormats([]);
+    setProbedMaxLabel('');
     setIsProbing(false);
     setConnections(16);
     setMode('smart');
@@ -141,12 +192,18 @@ export const NewDownloadModal: React.FC<NewDownloadModalProps> = ({
 
     const detectedStream = Boolean(
       initialIsStream ||
-        (nextUrl &&
-          (nextUrl.includes('.m3u8') ||
-            nextUrl.includes('.mpd') ||
-            nextUrl.includes('youtube.com') ||
-            nextUrl.includes('youtu.be')))
+        isProbeableMediaUrl(nextUrl) ||
+        (nextUrl && (nextUrl.includes('.m3u8') || nextUrl.includes('.mpd')))
     );
+
+    const hasInitialFormats = Array.isArray(initialFormats) && initialFormats.length > 0;
+    const syncedFormats = hasInitialFormats ? initialFormats : [];
+    const topSynced = syncedFormats.find((f) => !f.isAudio) || syncedFormats[0];
+    const syncedMax = initialMaxQualityLabel || (topSynced ? (topSynced.label || topSynced.badge) : '');
+    const syncedQuality =
+      hasInitialFormats && (!initialQuality || initialQuality === 'best')
+        ? syncedFormats[0].value
+        : (initialQuality || '');
 
     setUrl(nextUrl);
     setFilename(derivedFilename);
@@ -155,9 +212,11 @@ export const NewDownloadModal: React.FC<NewDownloadModalProps> = ({
     setReferrer(initialReferrer || '');
     setUserAgent(initialUserAgent || '');
     setAuthorization(initialAuthorization || '');
-    setQuality(initialQuality || '');
-    setStreamFormats([]);
-    setIsStream(detectedStream);
+    setQuality(syncedQuality);
+    setStreamFormats(syncedFormats);
+    setProbedMaxLabel(syncedMax);
+    probedUrlRef.current = hasInitialFormats ? nextUrl.trim() : '';
+    setIsStream(detectedStream || hasInitialFormats);
     setShowAdvanced(
       Boolean(initialCookies || initialReferrer || initialUserAgent || initialAuthorization)
     );
@@ -197,7 +256,73 @@ export const NewDownloadModal: React.FC<NewDownloadModalProps> = ({
     initialAuthorization,
     initialIsStream,
     initialQuality,
+    initialFormats,
+    initialMaxQualityLabel,
   ]);
+
+  const runProbe = async (targetUrl: string, showMissingError = false) => {
+    const target = targetUrl.trim();
+    if (!target) return;
+    const seq = ++probeSeqRef.current;
+    probedUrlRef.current = target;
+    setIsProbing(true);
+    if (showMissingError) setError(null);
+    try {
+      const res = await api.probeMedia(target);
+      if (seq !== probeSeqRef.current) return;
+      if (res && res.success && Array.isArray(res.formats) && res.formats.length > 0) {
+        setStreamFormats(res.formats);
+        const maxLabel = res.maxQualityLabel || res.formats[0]?.label || res.formats[0]?.badge || '';
+        setProbedMaxLabel(maxLabel);
+        setQuality((prev) => {
+          const exists = prev && res.formats!.some((f) => f.value === prev);
+          if (exists && prev !== 'best') return prev;
+          return res.formats![0].value;
+        });
+        if (res.title) {
+          setFilename((prev) => {
+            const p = prev.trim();
+            if (!p || p === 'watch' || p.startsWith('video_')) {
+              return `${res.title}.mp4`;
+            }
+            return prev;
+          });
+        }
+      } else if (showMissingError) {
+        setError(res?.error || 'No selectable stream variants found.');
+      }
+    } catch (err) {
+      if (seq !== probeSeqRef.current) return;
+      if (showMissingError) {
+        setError(err instanceof Error ? err.message : 'Stream probe failed.');
+      }
+    } finally {
+      if (seq === probeSeqRef.current) {
+        setIsProbing(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const trimmed = url.trim();
+    if (!trimmed || !isProbeableMediaUrl(trimmed)) {
+      if (probedUrlRef.current && probedUrlRef.current !== trimmed) {
+        probedUrlRef.current = '';
+        setStreamFormats([]);
+        setProbedMaxLabel('');
+      }
+      return;
+    }
+    if (probedUrlRef.current === trimmed) return;
+
+    const delayMs = trimmed === (initialUrl || '').trim() ? 0 : 350;
+    const timer = setTimeout(() => {
+      runProbe(trimmed, false);
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [isOpen, url, initialUrl]);
 
   if (!isOpen) return null;
 
@@ -209,15 +334,23 @@ export const NewDownloadModal: React.FC<NewDownloadModalProps> = ({
   const applyUrlChange = (val: string) => {
     setUrl(val);
     if (error) setError(null);
+    const trimmed = val.trim();
+    if (probedUrlRef.current && probedUrlRef.current !== trimmed) {
+      probedUrlRef.current = '';
+      setStreamFormats([]);
+      setProbedMaxLabel('');
+      setQuality('');
+    }
     const streamLike =
+      isProbeableMediaUrl(trimmed) ||
       val.includes('.m3u8') ||
       val.includes('.mpd') ||
       val.includes('youtube.com') ||
       val.includes('youtu.be');
-    if (streamLike) setIsStream(true);
+    setIsStream(streamLike);
     if (!filename.trim() && val) {
       try {
-        const parsed = new URL(val.trim());
+        const parsed = new URL(trimmed);
         const base = parsed.pathname.split('/').filter(Boolean).pop();
         if (base && base.includes('.')) {
           setFilename(decodeURIComponent(base));
@@ -246,24 +379,7 @@ export const NewDownloadModal: React.FC<NewDownloadModalProps> = ({
   };
 
   const handleProbeStream = async () => {
-    const target = url.trim();
-    if (!target) return;
-    setIsProbing(true);
-    setError(null);
-    try {
-      const res = await api.probeMedia(target);
-      if (res && res.success && Array.isArray(res.formats) && res.formats.length > 0) {
-        setStreamFormats(res.formats);
-        if (!quality) setQuality(res.formats[0].value);
-        if (res.title && !filename.trim()) setFilename(`${res.title}.mp4`);
-      } else {
-        setError(res?.error || 'No selectable stream variants found.');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Stream probe failed.');
-    } finally {
-      setIsProbing(false);
-    }
+    await runProbe(url, true);
   };
 
   const handleBrowseFolder = async () => {
@@ -303,6 +419,7 @@ export const NewDownloadModal: React.FC<NewDownloadModalProps> = ({
     setError(null);
     setIsSubmitting(true);
     try {
+      const chosenFormat = streamFormats.find((f) => f.value === quality);
       await onStartDownload({
         url: trimmedUrl,
         filename: filename.trim() || undefined,
@@ -311,10 +428,12 @@ export const NewDownloadModal: React.FC<NewDownloadModalProps> = ({
         referrer: referrer.trim() || undefined,
         user_agent: userAgent.trim() || undefined,
         authorization: authorization.trim() || undefined,
-        is_stream: isStream || trimmedUrl.includes('.m3u8') || trimmedUrl.includes('.mpd'),
+        is_stream: isStream || isProbeableMediaUrl(trimmedUrl) || trimmedUrl.includes('.m3u8') || trimmedUrl.includes('.mpd'),
         connections,
         mode,
         quality: quality || undefined,
+        formatSelector: chosenFormat?.formatSelector || undefined,
+        type: chosenFormat?.type || (quality === 'audio' ? 'audio' : undefined),
       });
 
       resetFields();
@@ -429,30 +548,49 @@ export const NewDownloadModal: React.FC<NewDownloadModalProps> = ({
             </div>
           </div>
 
-          {/* Stream Rendition Selector (for HLS / DASH / probed streams) */}
+          {/* Stream Rendition Selector (for HLS / DASH / probed video streams) */}
           {(isStream || streamFormats.length > 0) && (
             <div className="space-y-1.5">
-              <label className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                Stream Quality / Variant
-              </label>
+              <div className="flex items-center justify-between">
+                <label className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  Stream Quality / Variant
+                </label>
+                {isProbing ? (
+                  <span className="font-mono text-[10px] text-primary animate-pulse">
+                    Probing qualities...
+                  </span>
+                ) : probedMaxLabel ? (
+                  <Badge variant="secondary" className="font-mono text-[10px]">
+                    MAX: {probedMaxLabel}
+                  </Badge>
+                ) : null}
+              </div>
               <select
                 value={quality || 'best'}
                 onChange={(e) => setQuality(e.target.value)}
+                disabled={isProbing && streamFormats.length === 0}
                 className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none focus-visible:border-ring"
               >
                 {streamFormats.length > 0 ? (
-                  streamFormats.map((f) => (
-                    <option key={f.value} value={f.value}>
-                      {f.label || f.badge || f.value}
-                    </option>
-                  ))
+                  streamFormats.map((f, idx) => {
+                    const parts = [
+                      f.label || f.badge || f.value,
+                      (f.isMax || idx === 0) && !f.isAudio ? 'BEST' : '',
+                      !f.isAudio && f.fps && f.fps >= 50 ? `${Math.round(f.fps)}fps` : '',
+                      f.sizeLabel || '',
+                    ].filter(Boolean);
+                    return (
+                      <option key={f.value} value={f.value}>
+                        {parts.join(' · ')}
+                      </option>
+                    );
+                  })
+                ) : isProbing ? (
+                  <option value="best">Probing available qualities...</option>
                 ) : (
                   <>
                     <option value="best">Best Available Video + Audio</option>
-                    <option value="1080p">1080p Full HD</option>
-                    <option value="720p">720p HD</option>
-                    <option value="480p">480p SD</option>
-                    <option value="audio">Audio Track Only (.m4a/.mp3)</option>
+                    <option value="audio">Audio Track Only (.mp3 / .m4a)</option>
                   </>
                 )}
               </select>

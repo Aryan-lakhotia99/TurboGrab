@@ -266,11 +266,207 @@ input:checked + .slider::before {
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: 6px;
-  max-height: 196px;
+  max-height: 180px;
   overflow-y: auto;
   overflow-x: hidden;
   display: flex;
   flex-direction: column;
+}
+
+.probe-section.hidden {
+  display: none;
+}
+
+.probe-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.probe-video-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(24, 24, 27, 0.55);
+}
+
+.probe-video-title {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+
+.probe-duration {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.probe-quality-list {
+  max-height: 190px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.probe-quality-list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.probe-quality-list::-webkit-scrollbar-thumb {
+  background: rgba(161, 161, 170, 0.25);
+  border-radius: 9999px;
+}
+
+.probe-quality-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(39, 39, 42, 0.55);
+  transition: background-color 0.12s ease;
+}
+
+.probe-quality-row:last-child {
+  border-bottom: none;
+}
+
+.probe-quality-row:hover {
+  background: rgba(24, 24, 27, 0.75);
+}
+
+.probe-quality-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.probe-q-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.probe-q-label.audio {
+  color: #34D399;
+}
+
+.probe-max-tag {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(14, 165, 233, 0.16);
+  border: 1px solid rgba(14, 165, 233, 0.35);
+  color: #38BDF8;
+}
+
+.probe-q-meta {
+  font-size: 10px;
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.probe-dl-btn {
+  background: var(--accent);
+  color: #FFFFFF;
+  border: none;
+  border-radius: 5px;
+  padding: 3px 9px;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.12s ease;
+}
+
+.probe-dl-btn:hover {
+  background: var(--accent-hover);
+}
+
+.probe-dl-btn.audio {
+  background: #059669;
+}
+
+.probe-dl-btn.audio:hover {
+  background: #047857;
+}
+
+.probe-dl-btn.queued {
+  background: #10B981;
+}
+
+.probe-dl-btn:disabled {
+  opacity: 0.75;
+  cursor: default;
+}
+
+.probe-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 10px;
+}
+
+.probe-loading-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.probe-spinner {
+  width: 13px;
+  height: 13px;
+  border: 2px solid rgba(14, 165, 233, 0.25);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: tgSpin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes tgSpin {
+  to { transform: rotate(360deg); }
+}
+
+.probe-skeleton {
+  height: 22px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, rgba(39, 39, 42, 0.35) 25%, rgba(63, 63, 70, 0.45) 50%, rgba(39, 39, 42, 0.35) 75%);
+  background-size: 200% 100%;
+  animation: tgShimmer 1.2s ease-in-out infinite;
+}
+
+@keyframes tgShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.probe-offline-notice {
+  padding: 12px 10px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #FCA5A5;
+  background: rgba(239, 68, 68, 0.08);
+  text-align: center;
 }
 
 .streams-list::-webkit-scrollbar {

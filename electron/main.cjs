@@ -663,7 +663,11 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('probe-media', async (_, url, opts) => {
-    return await downloadManager.probeMediaFormats(url, opts && typeof opts === 'object' ? opts : {});
+    const safeOpts = opts && typeof opts === 'object' ? opts : {};
+    return await downloadManager.probeMediaFormats(url, {
+      ...safeOpts,
+      allowYtDlpFallback: true
+    });
   });
 
   ipcMain.handle('open-folder', async (_, filepath) => {

@@ -147,6 +147,19 @@ function normalizeDownloadPayload(raw, command, type) {
     : (typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : undefined);
   const rawConns = Number(raw.connections);
   const safeConns = Number.isFinite(rawConns) && rawConns >= 1 && rawConns <= 32 ? Math.round(rawConns) : 16;
+  const mediaType = String(raw.type || '').toLowerCase() === 'audio' || raw.audioOnly || String(raw.quality || '').toLowerCase() === 'audio'
+    ? 'audio'
+    : 'video';
+  const formatSelector = typeof raw.formatSelector === 'string'
+    ? raw.formatSelector.trim()
+    : (typeof raw.format_selector === 'string' ? raw.format_selector.trim() : '');
+  const isDirect = Boolean(
+    raw.direct === true ||
+    raw.skipPrompt === true ||
+    command === 'start_stream' ||
+    command === 'direct_download' ||
+    Boolean(formatSelector)
+  );
   return {
     url: typeof raw.url === 'string' ? raw.url.trim() : '',
     filename: safeName,
@@ -155,16 +168,43 @@ function normalizeDownloadPayload(raw, command, type) {
     cookies: sanitizeHeaderValue(raw.cookies),
     user_agent: sanitizeHeaderValue(raw.user_agent || raw.userAgent) || undefined,
     authorization: sanitizeHeaderValue(raw.authorization || raw.Authorization) || undefined,
-    is_stream: Boolean(command === 'start_stream' || raw.is_stream || raw.isStream),
+    is_stream: Boolean(command === 'start_stream' || raw.is_stream || raw.isStream || formatSelector),
     connections: safeConns,
     mode: typeof raw.mode === 'string' ? raw.mode : 'smart',
-    quality: typeof raw.quality === 'string' ? raw.quality : '1080p',
+    quality: mediaType === 'audio'
+      ? 'audio'
+      : (typeof raw.quality === 'string' && raw.quality.trim()
+        ? raw.quality.trim()
+        : (Number(raw.height) > 0 ? `${Math.round(Number(raw.height))}p` : 'best')),
+    height: Number(raw.height) || 0,
+    audioOnly: mediaType === 'audio',
+    type: mediaType,
+    formatSelector,
+    formats: Array.isArray(raw.formats)
+      ? raw.formats
+          .filter((f) => f && typeof f === 'object' && typeof f.value === 'string')
+          .slice(0, 24)
+          .map((f) => ({
+            value: String(f.value),
+            height: Number(f.height) || 0,
+            badge: String(f.badge || f.value),
+            label: String(f.label || f.badge || f.value),
+            isAudio: Boolean(f.isAudio || f.type === 'audio' || f.value === 'audio'),
+            type: (f.isAudio || f.type === 'audio' || f.value === 'audio') ? 'audio' : 'video',
+            formatSelector: typeof f.formatSelector === 'string' ? f.formatSelector : undefined,
+            sizeLabel: typeof f.sizeLabel === 'string' ? f.sizeLabel : undefined,
+            fps: Number(f.fps) || 0,
+            isMax: Boolean(f.isMax)
+          }))
+      : undefined,
+    maxQualityLabel: typeof raw.maxQualityLabel === 'string' ? raw.maxQualityLabel : undefined,
+    direct: isDirect,
     destination_folder: typeof raw.destination_folder === 'string' ? raw.destination_folder : undefined,
     action: command || type || 'start_download'
   };
 }
 
-async function handleMessage(data) {
+async function handleMessage(data, meta = {}) {
   if (!isPlainObject(data)) {
     return { version: 1, success: false, status: 'error', error: 'Invalid message payload', httpStatus: 400 };
   }
@@ -212,7 +252,13 @@ async function handleMessage(data) {
   }
 
   // START / INTERCEPT DOWNLOAD
-  if (command === 'intercept_download' || command === 'start_download' || command === 'start_stream' || type === 'ADD_DOWNLOAD') {
+  if (
+    command === 'intercept_download' ||
+    command === 'start_download' ||
+    command === 'start_stream' ||
+    command === 'direct_download' ||
+    type === 'ADD_DOWNLOAD'
+  ) {
     const rawPayload = isPlainObject(payload) ? payload : (payload === undefined ? data : null);
     if (!rawPayload || !rawPayload.url) {
       return {
@@ -239,9 +285,13 @@ async function handleMessage(data) {
 
     console.log(`\n⚡ [DOWNLOAD DISPATCH] -> URL: ${normalized.url} (Quality: ${normalized.quality})`);
 
+    const isDirectRestRoute = meta && meta.route === '/api/download';
+    const shouldSkipPrompt = isDirectRestRoute || normalized.direct;
+
     // Check if user has enabled "Always prompt for download location before starting (IDM style)"
+    // Skip the modal & focus steal for direct extension quality-selected background downloads.
     const askLocation = db.getSetting('ask_download_location');
-    if (askLocation !== 'false' && onInterceptHandler) {
+    if (!shouldSkipPrompt && askLocation !== 'false' && onInterceptHandler) {
       const handled = onInterceptHandler(normalized);
       if (handled) {
         return {
@@ -267,6 +317,10 @@ async function handleMessage(data) {
         connections: normalized.connections,
         mode: normalized.mode,
         quality: normalized.quality,
+        height: normalized.height,
+        audioOnly: normalized.audioOnly,
+        type: normalized.type,
+        formatSelector: normalized.formatSelector,
         destination_folder: normalized.destination_folder
       });
 
@@ -281,11 +335,26 @@ async function handleMessage(data) {
         };
       }
 
+      if (isDirectRestRoute) {
+        return {
+          version: 1,
+          success: true,
+          status: 'queued',
+          downloadId: taskId,
+          download_id: taskId,
+          quality: normalized.quality,
+          type: normalized.type,
+          action: 'direct_download',
+          requestId
+        };
+      }
+
       return {
         version: 1,
         success: true,
         status: 'accepted',
         download_id: taskId,
+        downloadId: taskId,
         action: command || type,
         requestId
       };
@@ -303,8 +372,9 @@ async function handleMessage(data) {
 
   // PROBE AVAILABLE FORMATS / QUALITIES FOR A VIDEO URL
   if (command === 'probe_formats' || type === 'PROBE_FORMATS') {
-    const targetUrl = typeof (payload && payload.url ? payload.url : data.url) === 'string'
-      ? (payload && payload.url ? payload.url : data.url).trim()
+    const rawP = isPlainObject(payload) ? payload : data;
+    const targetUrl = typeof (rawP && rawP.url ? rawP.url : data.url) === 'string'
+      ? (rawP && rawP.url ? rawP.url : data.url).trim()
       : '';
     if (!isValidHttpUrl(targetUrl)) {
       return {
@@ -317,13 +387,25 @@ async function handleMessage(data) {
       };
     }
     try {
-      const probeOpts = payload && typeof payload === 'object' ? {
-        cookies: typeof payload.cookies === 'string' ? payload.cookies : '',
-        referrer: typeof payload.referrer === 'string' ? payload.referrer : '',
-        userAgent: typeof payload.user_agent === 'string' ? payload.user_agent : '',
-        authorization: typeof payload.authorization === 'string' ? payload.authorization : ''
+      const probeOpts = rawP && typeof rawP === 'object' ? {
+        cookies: typeof rawP.cookies === 'string' ? rawP.cookies : '',
+        referrer: typeof rawP.referrer === 'string' ? rawP.referrer : '',
+        userAgent: typeof rawP.user_agent === 'string' ? rawP.user_agent : '',
+        authorization: typeof rawP.authorization === 'string' ? rawP.authorization : '',
+        allowYtDlpFallback: Boolean(rawP.allowYtDlpFallback || (meta && meta.route === '/api/probe'))
       } : {};
       const probeResult = await downloadManager.probeMediaFormats(targetUrl, probeOpts);
+      if (meta && meta.route === '/api/probe') {
+        return {
+          version: 1,
+          success: true,
+          status: 'ok',
+          url: targetUrl,
+          ...probeResult,
+          payload: probeResult,
+          requestId
+        };
+      }
       return {
         version: 1,
         success: true,
@@ -463,7 +545,9 @@ function initWsServer(options = {}) {
       }
 
       if (req.method === 'POST') {
-        if (reqPath !== '/' && reqPath !== '/native-api') {
+        const isRestProbe = reqPath === '/api/probe';
+        const isRestDownload = reqPath === '/api/download';
+        if (reqPath !== '/' && reqPath !== '/native-api' && !isRestProbe && !isRestDownload) {
           sendJsonResponse(res, 404, { version: 1, success: false, status: 'error', error: 'Not Found' });
           return;
         }
@@ -472,17 +556,18 @@ function initWsServer(options = {}) {
         let size = 0;
         let aborted = false;
 
-        // Protect against Slowloris / incomplete hanging POST requests
-        req.setTimeout(5000, () => {
+        // Protect against Slowloris / incomplete hanging POST body reads, then clear once body finishes
+        const bodyReadTimer = setTimeout(() => {
           if (aborted || res.writableEnded) return;
           aborted = true;
           try {
             sendJsonResponse(res, 408, { version: 1, success: false, status: 'error', error: 'Request Timeout' });
           } catch (_) {}
           try { req.destroy(); } catch (_) {}
-        });
+        }, 5000);
 
         req.on('error', () => {
+          clearTimeout(bodyReadTimer);
           aborted = true;
         });
 
@@ -490,6 +575,7 @@ function initWsServer(options = {}) {
           if (aborted) return;
           size += chunk.length;
           if (size > MAX_BODY_BYTES) {
+            clearTimeout(bodyReadTimer);
             aborted = true;
             try {
               sendJsonResponse(res, 413, { version: 1, success: false, status: 'error', error: 'Payload too large' });
@@ -501,6 +587,7 @@ function initWsServer(options = {}) {
         });
 
         req.on('end', async () => {
+          clearTimeout(bodyReadTimer);
           if (aborted) return;
           const bodyStr = Buffer.concat(chunks).toString('utf8');
           let parsed;
@@ -522,8 +609,25 @@ function initWsServer(options = {}) {
             return;
           }
 
+          let dispatchMsg = parsed;
+          if (isRestProbe) {
+            dispatchMsg = {
+              version: 1,
+              command: 'probe_formats',
+              requestId: parsed.requestId,
+              payload: { ...parsed, allowYtDlpFallback: true }
+            };
+          } else if (isRestDownload) {
+            dispatchMsg = {
+              version: 1,
+              command: 'direct_download',
+              requestId: parsed.requestId,
+              payload: { ...parsed, direct: true }
+            };
+          }
+
           try {
-            const response = await handleMessage(parsed);
+            const response = await handleMessage(dispatchMsg, { route: reqPath });
             const statusCode = response.httpStatus || (response.success === false ? 400 : 200);
             sendJsonResponse(res, statusCode, response);
           } catch (err) {
@@ -535,7 +639,7 @@ function initWsServer(options = {}) {
 
       sendJsonResponse(res, 405, { version: 1, success: false, status: 'error', error: 'Method Not Allowed' });
     });
-    server.requestTimeout = 8000;
+    server.requestTimeout = 30000;
     server.headersTimeout = 5000;
 
     server.on('error', async (err) => {

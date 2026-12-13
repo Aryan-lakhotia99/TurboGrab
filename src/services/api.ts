@@ -66,6 +66,8 @@ export interface StartDownloadParams {
   connections?: number;
   mode?: 'normal' | 'high_speed' | 'smart';
   quality?: string;
+  formatSelector?: string;
+  type?: 'video' | 'audio';
   checksum_sha256?: string;
   telegram_opts?: TelegramOpts;
 }
@@ -546,7 +548,22 @@ export const api = {
     title?: string;
     maxHeight?: number;
     maxQualityLabel?: string;
-    formats?: { value: string; height: number; badge: string; label: string; tierClass?: string; isAudio?: boolean; bandwidth?: number }[];
+    duration?: number;
+    formats?: {
+      value: string;
+      height: number;
+      badge: string;
+      label: string;
+      tierClass?: string;
+      isAudio?: boolean;
+      type?: 'video' | 'audio';
+      formatSelector?: string;
+      sizeBytes?: number;
+      sizeLabel?: string;
+      fps?: number;
+      isMax?: boolean;
+      bandwidth?: number;
+    }[];
     error?: string;
   }> {
     const electron = getElectronAPI();

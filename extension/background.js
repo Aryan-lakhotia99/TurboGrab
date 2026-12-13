@@ -4,10 +4,13 @@
 
 const WS_PORT = 48123;
 const HTTP_URL = `http://127.0.0.1:${WS_PORT}/`;
+const PROBE_API_URL = `http://127.0.0.1:${WS_PORT}/api/probe`;
+const DOWNLOAD_API_URL = `http://127.0.0.1:${WS_PORT}/api/download`;
 const WS_URL = `ws://127.0.0.1:${WS_PORT}`;
 const KEEPALIVE_ALARM = 'turbograb_bridge_keepalive';
 const STORAGE_KEY_TAB_STREAMS = 'turbograb_tab_streams';
 const MAX_STREAMS_PER_TAB = 50;
+const PROBE_CACHE_TTL_MS = 8 * 60 * 1000;
 
 let socket = null;
 let reconnectTimer = null;
@@ -24,6 +27,7 @@ let bridgeInfo = {
 // In-memory cache of tabId -> Array of detected media items (persisted to storage.session / storage.local)
 const tabMediaStreams = new Map();
 const pendingWsRequests = new Map();
+const probedFormatsCache = new Map();
 let hydrationPromise = null;
 let persistQueue = Promise.resolve();
 
@@ -289,6 +293,9 @@ function buildDispatchMessage(command, fields) {
     command === 'start_stream' ||
     (url && (url.includes('.m3u8') || url.includes('.mpd') || url.includes('youtube.com') || url.includes('youtu.be')))
   );
+  const normalizedQuality = fields.audioOnly
+    ? 'audio'
+    : (fields.quality || (Number(fields.height) > 0 ? `${Math.round(Number(fields.height))}p` : 'best'));
   return {
     version: 1,
     command,
@@ -301,7 +308,14 @@ function buildDispatchMessage(command, fields) {
       cookies: fields.cookies || '',
       user_agent: navigator.userAgent,
       is_stream: isStream,
-      quality: fields.quality || '1080p'
+      quality: normalizedQuality,
+      height: Number(fields.height) || 0,
+      audioOnly: Boolean(fields.audioOnly),
+      type: fields.type || (fields.audioOnly ? 'audio' : 'video'),
+      formatSelector: typeof fields.formatSelector === 'string' ? fields.formatSelector : '',
+      formats: Array.isArray(fields.formats) ? fields.formats : undefined,
+      maxQualityLabel: typeof fields.maxQualityLabel === 'string' ? fields.maxQualityLabel : undefined,
+      direct: Boolean(fields.direct)
     }
   };
 }
@@ -310,8 +324,51 @@ function isBridgeAck(resp) {
   return Boolean(
     resp &&
     resp.success === true &&
-    (resp.status === 'accepted' || resp.status === 'prompting' || resp.status === 'ok')
+    (resp.status === 'accepted' || resp.status === 'queued' || resp.status === 'prompting' || resp.status === 'ok')
   );
+}
+
+async function postBridgeRestEndpoint(endpointUrl, bodyObj, timeoutMs = 15000) {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const headers = { 'Content-Type': 'application/json' };
+    if (bridgeToken) {
+      headers['Authorization'] = `Bearer ${bridgeToken}`;
+    }
+    const res = await fetch(endpointUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(bodyObj),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (_) {}
+
+    if (res.ok && isBridgeAck(data)) {
+      updateBadge(true);
+      await persistBridgeState();
+      return { ok: true, response: data };
+    }
+    if (res.status === 404) {
+      return { ok: false, notFound: true };
+    }
+    return {
+      ok: false,
+      clientError: res.status >= 400 && res.status < 500,
+      error: (data && data.error) || `Bridge rejected request (${res.status})`,
+      response: data
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      networkError: true,
+      error: err && err.name === 'AbortError' ? 'Request timed out' : 'TurboGrab desktop app is offline'
+    };
+  }
 }
 
 // Update extension icon badge
@@ -766,7 +823,7 @@ if (chrome.webRequest && chrome.webRequest.onHeadersReceived) {
               chrome.tabs.sendMessage(tabId, {
                 type: 'NETWORK_MEDIA_DETECTED',
                 media: mediaObj
-              }, () => {
+              }, { frameId: 0 }, () => {
                 void chrome.runtime.lastError;
               });
             } catch (_) {}
@@ -923,6 +980,16 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         }
         updateBadge(isConnected, list.length);
         await persistTabStreams();
+        if (tabId > 0 && sender.frameId && sender.frameId !== 0) {
+          try {
+            chrome.tabs.sendMessage(tabId, {
+              type: 'NETWORK_MEDIA_DETECTED',
+              media: incoming
+            }, { frameId: 0 }, () => {
+              void chrome.runtime.lastError;
+            });
+          } catch (_) {}
+        }
       }
       sendResponse({ success: true, count: list.length });
     })();
@@ -946,21 +1013,45 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         sendResponse({ success: false, error: 'Invalid URL' });
         return;
       }
+
+      const cachedEntry = !request.forceRefresh ? probedFormatsCache.get(targetUrl) : null;
+      if (cachedEntry && Date.now() - cachedEntry.ts < PROBE_CACHE_TTL_MS) {
+        sendResponse({ success: true, ...cachedEntry.data, cached: true, isConnected: true });
+        return;
+      }
+
       const cookieHeader = await getCookiesHeader(targetUrl);
-      const probeMsg = {
-        version: 1,
-        command: 'probe_formats',
-        requestId: generateRequestId(),
-        payload: {
-          url: targetUrl,
-          cookies: cookieHeader,
-          referrer: request.referrer || (sender.tab && sender.tab.url) || '',
-          user_agent: navigator.userAgent
-        }
-      };
-      const result = await sendToDesktopAsync(probeMsg, 15000);
-      if (result.ok && result.response && result.response.payload) {
-        const probeData = result.response.payload;
+      const referrerUrl = request.referrer || (sender.tab && sender.tab.url) || '';
+      const restResult = await postBridgeRestEndpoint(PROBE_API_URL, {
+        url: targetUrl,
+        cookies: cookieHeader,
+        referrer: referrerUrl,
+        user_agent: navigator.userAgent
+      }, 25000);
+
+      let result = restResult;
+      if (!restResult.ok && (restResult.notFound || restResult.networkError)) {
+        const probeMsg = {
+          version: 1,
+          command: 'probe_formats',
+          requestId: generateRequestId(),
+          payload: {
+            url: targetUrl,
+            cookies: cookieHeader,
+            referrer: referrerUrl,
+            user_agent: navigator.userAgent,
+            allowYtDlpFallback: true
+          }
+        };
+        result = await sendToDesktopAsync(probeMsg, 25000);
+      }
+
+      const probeData = result.ok && result.response
+        ? (result.response.payload || result.response)
+        : null;
+
+      if (result.ok && probeData) {
+        probedFormatsCache.set(targetUrl, { ts: Date.now(), data: probeData });
         // Cache probed formats on matching tabMediaStreams entries for popup
         const tabId = sender.tab ? sender.tab.id : request.tabId;
         if (typeof tabId === 'number' && tabMediaStreams.has(tabId)) {
@@ -985,12 +1076,12 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
           });
           await persistTabStreams();
         }
-        sendResponse({ success: true, ...probeData });
+        sendResponse({ success: true, ...probeData, isConnected: true });
       } else {
         sendResponse({
           success: false,
-          error: result.error || 'Desktop host offline',
-          isConnected
+          error: result.error || 'TurboGrab desktop app is offline',
+          isConnected: Boolean(!result.networkError && isConnected)
         });
       }
     })();
@@ -1014,21 +1105,60 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
       const cookieHeader = await getCookiesHeader(targetUrl);
       const isYouTube = isYouTubePageUrl(targetUrl);
-      const isStream = Boolean(reqPayload.is_stream || reqPayload.isStream || isYouTube);
-      const cmd = isStream ? 'start_stream' : 'start_download';
-      const dispatchMessage = buildDispatchMessage(cmd, {
-        url: targetUrl,
-        filename: reqPayload.filename || reqPayload.title || '',
-        filesize: reqPayload.filesize || 0,
-        referrer: reqPayload.referrer || reqPayload.pageUrl || (sender.tab && sender.tab.url) || '',
-        cookies: cookieHeader,
-        is_stream: isStream,
-        quality: reqPayload.quality || '1080p'
-      });
+      const isStream = Boolean(reqPayload.is_stream || reqPayload.isStream || isYouTube || reqPayload.formatSelector);
+      const isDirect = Boolean(reqPayload.direct || isStream || reqPayload.formatSelector);
+      const reqType = reqPayload.type === 'audio' || reqPayload.audioOnly || reqPayload.quality === 'audio'
+        ? 'audio'
+        : 'video';
+      const referrerUrl = reqPayload.referrer || reqPayload.pageUrl || (sender.tab && sender.tab.url) || '';
+      const titleName = reqPayload.title || reqPayload.filename || '';
 
-      const result = await sendToDesktopAsync(dispatchMessage);
+      let result;
+      if (isDirect) {
+        result = await postBridgeRestEndpoint(DOWNLOAD_API_URL, {
+          url: targetUrl,
+          title: titleName,
+          filename: titleName,
+          quality: reqPayload.quality || (reqType === 'audio' ? 'audio' : 'best'),
+          formatSelector: reqPayload.formatSelector || '',
+          formats: Array.isArray(reqPayload.formats) ? reqPayload.formats : undefined,
+          maxQualityLabel: typeof reqPayload.maxQualityLabel === 'string' ? reqPayload.maxQualityLabel : undefined,
+          type: reqType,
+          height: Number(reqPayload.height) || 0,
+          audioOnly: reqType === 'audio',
+          referrer: referrerUrl,
+          cookies: cookieHeader,
+          user_agent: navigator.userAgent,
+          is_stream: isStream,
+          direct: true
+        }, 6000);
+      }
+
+      if (!result || (!result.ok && (result.notFound || result.networkError))) {
+        const cmd = isStream ? 'start_stream' : 'start_download';
+        const dispatchMessage = buildDispatchMessage(cmd, {
+          url: targetUrl,
+          filename: titleName,
+          filesize: reqPayload.filesize || 0,
+          referrer: referrerUrl,
+          cookies: cookieHeader,
+          is_stream: isStream,
+          quality: reqPayload.quality || '',
+          height: reqPayload.height || 0,
+          audioOnly: reqType === 'audio',
+          type: reqType,
+          formatSelector: reqPayload.formatSelector || '',
+          formats: Array.isArray(reqPayload.formats) ? reqPayload.formats : undefined,
+          maxQualityLabel: typeof reqPayload.maxQualityLabel === 'string' ? reqPayload.maxQualityLabel : undefined,
+          direct: isDirect
+        });
+        result = await sendToDesktopAsync(dispatchMessage);
+      }
+
       sendResponse({
         success: result.ok,
+        status: (result.response && result.response.status) || (result.ok ? 'queued' : 'error'),
+        downloadId: (result.response && (result.response.downloadId || result.response.download_id)) || null,
         error: result.error || null,
         response: result.response || null,
         isConnected: result.ok || isConnected

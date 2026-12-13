@@ -13,20 +13,65 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 
-interface MediaSnifferModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  onStartStreamDownload: (url: string, quality: string, title?: string) => void;
-  isDark?: boolean;
-}
-
-interface ProbedQualityOption {
+export interface ProbedQualityOption {
   value: string;
   height: number;
   badge: string;
   label: string;
   isAudio?: boolean;
+  type?: 'video' | 'audio';
+  formatSelector?: string;
+  sizeBytes?: number;
+  sizeLabel?: string;
+  fps?: number;
+  isMax?: boolean;
   bandwidth?: number;
+}
+
+interface MediaSnifferModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onStartStreamDownload: (
+    url: string,
+    quality: string,
+    title?: string,
+    formatOption?: ProbedQualityOption
+  ) => void;
+  isDark?: boolean;
+}
+
+function isAutoProbeableUrl(rawUrl: string): boolean {
+  const val = (rawUrl || '').trim();
+  if (!val) return false;
+  try {
+    const u = new URL(val);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    const lower = val.toLowerCase();
+    if (lower.includes('.m3u8') || lower.includes('.mpd')) return true;
+    const host = u.hostname.toLowerCase();
+    const p = u.pathname.toLowerCase();
+    if (host === 'youtu.be') return p.length > 1;
+    if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
+      return p.startsWith('/watch') || p.startsWith('/shorts/') || p.startsWith('/live/') || p.startsWith('/embed/');
+    }
+    return (
+      host.includes('vimeo.com') ||
+      host.includes('twitch.tv') ||
+      host.includes('dailymotion.com') ||
+      host.includes('tiktok.com') ||
+      host.includes('instagram.com') ||
+      host.includes('twitter.com') ||
+      host.includes('x.com') ||
+      host.includes('reddit.com') ||
+      host.includes('facebook.com') ||
+      host.includes('bilibili.com') ||
+      host.includes('kick.com') ||
+      host.includes('rumble.com') ||
+      host.includes('soundcloud.com')
+    );
+  } catch {
+    return false;
+  }
 }
 
 const DEFAULT_FALLBACK_QUALITIES: ProbedQualityOption[] = [
@@ -46,9 +91,13 @@ export const MediaSnifferModal: React.FC<MediaSnifferModalProps> = ({
   const [isProbing, setIsProbing] = useState(false);
   const [demuxStatus, setDemuxStatus] = useState<string | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
+  const probeSeqRef = React.useRef(0);
+  const lastProbedUrlRef = React.useRef('');
 
   useEffect(() => {
     if (!isOpen) {
+      probeSeqRef.current += 1;
+      lastProbedUrlRef.current = '';
       setStreamUrl('');
       setQualities(DEFAULT_FALLBACK_QUALITIES);
       setSelectedQuality('best');
@@ -59,18 +108,21 @@ export const MediaSnifferModal: React.FC<MediaSnifferModalProps> = ({
     }
   }, [isOpen]);
 
-  if (!isOpen) return null;
-
-  const handleProbe = async () => {
-    const target = streamUrl.trim();
+  const runProbe = async (rawTarget: string, showMissingError = false) => {
+    const target = rawTarget.trim();
     if (!target) return;
+    const seq = ++probeSeqRef.current;
+    lastProbedUrlRef.current = target;
     setProbeError(null);
     setIsProbing(true);
     setDemuxStatus('Probing stream manifest and available variants...');
     try {
       const res = await api.probeMedia(target);
+      if (seq !== probeSeqRef.current) return;
       if (!res || !res.success) {
-        setProbeError(res?.error || 'Stream probing is unsupported for this URL.');
+        if (showMissingError) {
+          setProbeError(res?.error || 'Stream probing is unsupported for this URL.');
+        }
         setDemuxStatus(null);
         setQualities(DEFAULT_FALLBACK_QUALITIES);
         setSelectedQuality('best');
@@ -93,19 +145,43 @@ export const MediaSnifferModal: React.FC<MediaSnifferModalProps> = ({
         setDemuxStatus('Single stream playlist detected.');
       }
     } catch (err) {
-      setProbeError(err instanceof Error ? err.message : 'Failed to probe media URL');
+      if (seq !== probeSeqRef.current) return;
+      if (showMissingError) {
+        setProbeError(err instanceof Error ? err.message : 'Failed to probe media URL');
+      }
       setDemuxStatus(null);
       setQualities(DEFAULT_FALLBACK_QUALITIES);
       setSelectedQuality('best');
     } finally {
-      setIsProbing(false);
+      if (seq === probeSeqRef.current) {
+        setIsProbing(false);
+      }
     }
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const trimmed = streamUrl.trim();
+    if (!trimmed || !isAutoProbeableUrl(trimmed)) return;
+    if (lastProbedUrlRef.current === trimmed) return;
+
+    const timer = setTimeout(() => {
+      runProbe(trimmed, false);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [isOpen, streamUrl]);
+
+  if (!isOpen) return null;
+
+  const handleProbe = async () => {
+    await runProbe(streamUrl, true);
   };
 
   const handleStart = () => {
     const trimmed = streamUrl.trim();
     if (!trimmed) return;
-    onStartStreamDownload(trimmed, selectedQuality, probedTitle || undefined);
+    const chosenFmt = qualities.find((q) => q.value === selectedQuality);
+    onStartStreamDownload(trimmed, selectedQuality, probedTitle || undefined, chosenFmt);
     onClose();
   };
 
@@ -164,7 +240,7 @@ export const MediaSnifferModal: React.FC<MediaSnifferModalProps> = ({
             </div>
 
             <div className="grid grid-cols-2 gap-2 max-h-52 overflow-y-auto pr-1">
-              {qualities.map((q) => {
+              {qualities.map((q, idx) => {
                 const isSelected = selectedQuality === q.value;
                 return (
                   <div
@@ -185,11 +261,21 @@ export const MediaSnifferModal: React.FC<MediaSnifferModalProps> = ({
                           {q.label}
                         </span>
                       </div>
-                      <div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums text-muted-foreground pl-5">
+                      <div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums text-muted-foreground pl-5 flex-wrap">
                         <Badge variant="secondary" className="text-[9px] px-1 py-0 h-4">
                           {q.badge}
                         </Badge>
-                        {q.bandwidth ? (
+                        {(q.isMax || idx === 0) && !q.isAudio && q.value !== 'best' && (
+                          <Badge variant="default" className="text-[9px] px-1 py-0 h-4">
+                            BEST
+                          </Badge>
+                        )}
+                        {q.fps && q.fps >= 50 && !q.isAudio ? (
+                          <span>{Math.round(q.fps)}fps</span>
+                        ) : null}
+                        {q.sizeLabel ? (
+                          <span>{q.sizeLabel}</span>
+                        ) : q.bandwidth ? (
                           <span>{(q.bandwidth / 1000000).toFixed(1)} Mbps</span>
                         ) : null}
                       </div>

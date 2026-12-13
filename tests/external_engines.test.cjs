@@ -196,7 +196,30 @@ async function runTests() {
     });
     assert(ytAuthFallbackArgs.includes('--add-header') && ytAuthFallbackArgs.includes('Cookie:SID=secret'));
     assert(ytAuthFallbackArgs.includes('--remote-components') && ytAuthFallbackArgs.includes('ejs:github'));
-    console.log('  ✓ yt-dlp structured & fallback progress, cookie-free default, and DRM/private error mapping verified');
+
+    // Quality selector mapping (1080p, 1440p, 2160p/4K, 720p, audio, best)
+    const fmt1080 = ytdlpWorker.buildFormatArgs('1080p', tmpRoot);
+    assert.strictEqual(fmt1080.isAudioOnly, false);
+    assert(fmt1080.args[1].includes('height<=1080'), `1080p must enforce height<=1080 (got ${fmt1080.args[1]})`);
+
+    const fmt4k = ytdlpWorker.buildFormatArgs('4K', tmpRoot);
+    assert(fmt4k.args[1].includes('height<=2160'), `4K must enforce height<=2160 (got ${fmt4k.args[1]})`);
+
+    const fmt1440 = ytdlpWorker.buildFormatArgs('1440p', tmpRoot);
+    assert(fmt1440.args[1].includes('height<=1440'), `1440p must enforce height<=1440 (got ${fmt1440.args[1]})`);
+
+    const fmt720 = ytdlpWorker.buildFormatArgs('720p', tmpRoot);
+    assert(fmt720.args[1].includes('height<=720'), `720p must enforce height<=720 (got ${fmt720.args[1]})`);
+
+    const fmtBest = ytdlpWorker.buildFormatArgs('best', tmpRoot);
+    assert.strictEqual(fmtBest.isAudioOnly, false);
+    assert(!fmtBest.args[1].includes('height<='), 'best should not impose a height cap');
+
+    const fmtAudio = ytdlpWorker.buildFormatArgs('audio', tmpRoot);
+    assert.strictEqual(fmtAudio.isAudioOnly, true);
+    assert.strictEqual(fmtAudio.args[1], 'bestaudio/best');
+
+    console.log('  ✓ yt-dlp structured & fallback progress, cookie-free default, quality format mapping, and DRM/private error mapping verified');
 
     // ------------------------------------------------------------------
     // 3. tdl Anti-Ban Flags, FloodWait, Validation & Queue Isolation

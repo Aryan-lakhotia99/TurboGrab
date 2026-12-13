@@ -162,9 +162,26 @@ async function resolveYtDlpEnv(engineManager, { needFfmpeg = true } = {}) {
   return { ytdlpPath, ffmpegPath, jsRuntime };
 }
 
+function formatSizeLabel(bytes) {
+  const n = Number(bytes) || 0;
+  if (!Number.isFinite(n) || n <= 0) return '';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  const idx = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+  const val = n / Math.pow(1024, idx);
+  return `~${val.toFixed(idx >= 2 ? 1 : 0)} ${units[idx]}`;
+}
+
+function sanitizeFormatSelector(rawSelector) {
+  if (typeof rawSelector !== 'string') return '';
+  const trimmed = rawSelector.trim();
+  if (!trimmed || trimmed.length > 256 || trimmed.startsWith('-')) return '';
+  if (!/^[a-zA-Z0-9_+*/[\]<>=.,:\-\s()]+$/.test(trimmed)) return '';
+  return trimmed;
+}
+
 async function probeFormatsViaYtDlp(url, engineManager, formatQualityEntryFn) {
   const { ytdlpPath, jsRuntime } = await resolveYtDlpEnv(engineManager, { needFfmpeg: false });
-  const args = ['--dump-single-json', '--no-playlist', '--no-warnings'];
+  const args = ['-J', '--no-playlist', '--no-warnings'];
   if (jsRuntime && Array.isArray(jsRuntime.cliArgs)) {
     args.push(...jsRuntime.cliArgs);
   }
@@ -193,41 +210,87 @@ async function probeFormatsViaYtDlp(url, engineManager, formatQualityEntryFn) {
   });
 
   const title = infoJson.title || '';
+  const rawFormats = Array.isArray(infoJson.formats) ? infoJson.formats : [];
   const byHeight = new Map();
   let hasAudio = false;
-  for (const f of (infoJson.formats || [])) {
-    if (f.acodec && f.acodec !== 'none') hasAudio = true;
-    const hasVideo = f.vcodec && f.vcodec !== 'none';
+  let bestAudioSizeBytes = 0;
+
+  for (const f of rawFormats) {
+    if (!f || typeof f !== 'object') continue;
+    if (f.has_drm || f.ext === 'mhtml' || String(f.format_note || '').toLowerCase() === 'storyboard') {
+      continue;
+    }
+    const acodec = f.acodec && f.acodec !== 'none';
+    const vcodec = f.vcodec && f.vcodec !== 'none';
+    if (!acodec && !vcodec) continue;
+
+    const rawSize = Number(f.filesize || f.filesize_approx || 0) || 0;
+    if (acodec) {
+      hasAudio = true;
+      if (!vcodec && rawSize > bestAudioSizeBytes) {
+        bestAudioSizeBytes = rawSize;
+      }
+    }
+
     const h = Number(f.height) || 0;
-    if (!hasVideo || h <= 0) continue;
+    if (!vcodec || h <= 0) continue;
+
+    const combinedSizeBytes = rawSize > 0
+      ? (!acodec && bestAudioSizeBytes > 0 ? rawSize + bestAudioSizeBytes : rawSize)
+      : 0;
+    const fps = Number(f.fps) || 0;
+    const tbr = Number(f.tbr) || 0;
     const existing = byHeight.get(h);
-    const sizeBytes = Number(f.filesize || f.filesize_approx || 0) || 0;
-    if (!existing || sizeBytes > (existing.sizeBytes || 0)) {
-      byHeight.set(h, { height: h, fps: Number(f.fps) || 0, sizeBytes });
+    if (!existing || rawSize > existing.rawSize || (rawSize === existing.rawSize && tbr > existing.tbr)) {
+      byHeight.set(h, { height: h, fps, rawSize, sizeBytes: combinedSizeBytes, tbr, hasAudioMuxed: Boolean(acodec) });
+    }
+  }
+
+  // Recompute combined estimate in case an audio-only format appeared after a video format in infoJson.formats
+  if (bestAudioSizeBytes > 0) {
+    for (const entry of byHeight.values()) {
+      if (entry.rawSize > 0 && !entry.hasAudioMuxed) {
+        entry.sizeBytes = entry.rawSize + bestAudioSizeBytes;
+      }
     }
   }
 
   const sortedHeights = Array.from(byHeight.values()).sort((a, b) => b.height - a.height);
-  const formats = sortedHeights.map((entry) =>
-    formatQualityEntryFn(entry.height, { fps: entry.fps, sizeBytes: entry.sizeBytes })
-  );
+  const formats = sortedHeights.map((entry, idx) => ({
+    ...formatQualityEntryFn(entry.height, {
+      fps: entry.fps,
+      sizeBytes: entry.sizeBytes,
+      sizeLabel: formatSizeLabel(entry.sizeBytes)
+    }),
+    isMax: idx === 0
+  }));
+
   if (hasAudio) {
     formats.push({
       value: 'audio',
       height: 0,
       badge: 'MP3',
-      label: 'Audio Track Only (.mp3)',
+      label: 'Audio Only',
       tierClass: 'q-audio',
-      isAudio: true
+      isAudio: true,
+      type: 'audio',
+      sizeBytes: bestAudioSizeBytes,
+      sizeLabel: formatSizeLabel(bestAudioSizeBytes),
+      formatSelector: 'bestaudio/best',
+      isMax: false
     });
   }
+
   const maxHeight = sortedHeights.length > 0 ? sortedHeights[0].height : 0;
   const maxQualityLabel = formats.length > 0 && !formats[0].isAudio ? formats[0].badge : (hasAudio ? 'MP3' : '');
 
   return {
     success: true,
-    isYouTube: true,
+    isYouTube: /youtube\.com|youtu\.be/i.test(url),
+    extractor: infoJson.extractor_key || infoJson.extractor || 'ytdlp',
     title,
+    duration: Number(infoJson.duration) || 0,
+    thumbnail: typeof infoJson.thumbnail === 'string' ? infoJson.thumbnail : '',
     maxHeight,
     maxQualityLabel,
     formats
@@ -275,20 +338,32 @@ async function expandPlaylistViaYtDlp(playlistUrl, engineManager) {
   };
 }
 
-function buildFormatArgs(quality, stagingDir) {
-  const reqQuality = String(quality || '').toLowerCase();
-  const isAudioOnly = reqQuality === 'audio' || reqQuality === 'mp3' || reqQuality === 'm4a';
+function buildFormatArgs(quality, stagingDir, options = {}) {
+  const reqQuality = String(quality || '').trim().toLowerCase();
+  const reqType = String(options.type || '').trim().toLowerCase();
+  const isAudioOnly =
+    reqType === 'audio' ||
+    options.audioOnly === true ||
+    reqQuality === 'audio' ||
+    reqQuality === 'mp3' ||
+    reqQuality === 'm4a';
   const stagedTemplate = path.join(stagingDir, isAudioOnly ? 'ytdlp_audio.%(ext)s' : 'ytdlp_video.%(ext)s');
+  const customSelector = sanitizeFormatSelector(options.formatSelector);
 
-  let targetHeight = reqQuality.replace(/[^0-9]/g, '');
-  if (reqQuality.includes('4k') || reqQuality.includes('2160')) targetHeight = '2160';
+  let targetHeight = '';
+  if (reqQuality.includes('8k') || reqQuality.includes('4320')) targetHeight = '4320';
+  else if (reqQuality.includes('4k') || reqQuality.includes('2160')) targetHeight = '2160';
   else if (reqQuality.includes('2k') || reqQuality.includes('1440')) targetHeight = '1440';
+  else {
+    const m = reqQuality.match(/(\d{3,4})/);
+    if (m) targetHeight = m[1];
+  }
 
   if (isAudioOnly) {
     return {
       isAudioOnly: true,
       args: [
-        '-f', 'bestaudio/best',
+        '-f', customSelector || 'bestaudio/best',
         '-x',
         '--audio-format', 'mp3',
         '--audio-quality', '2',
@@ -297,10 +372,10 @@ function buildFormatArgs(quality, stagingDir) {
     };
   }
 
-  // Automatic best MP4-compatible video+audio unless user explicitly chose a lower height cap
-  const formatSelector = targetHeight && targetHeight !== '1080' && targetHeight !== '2160'
-    ? `bv*[height<=${targetHeight}][ext=mp4]+ba[ext=m4a]/b[height<=${targetHeight}][ext=mp4]/bv*[height<=${targetHeight}]+ba/b[height<=${targetHeight}]/bv*+ba/b`
-    : 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b';
+  const formatSelector = customSelector
+    || (targetHeight
+      ? `bestvideo[height<=${targetHeight}]+bestaudio/best[height<=${targetHeight}]/bv*[height<=${targetHeight}]+ba/b[height<=${targetHeight}]/bv*+ba/b`
+      : 'bestvideo+bestaudio/best/bv*+ba/b');
 
   return {
     isAudioOnly: false,
@@ -454,7 +529,10 @@ async function downloadWithYtDlp({
     if (abortCtrl.signal.aborted) throw new Error('Paused');
 
     if (!fs.existsSync(stagingDir)) fs.mkdirSync(stagingDir, { recursive: true });
-    const { isAudioOnly, args: fmtArgs } = buildFormatArgs(item.quality, stagingDir);
+    const { isAudioOnly, args: fmtArgs } = buildFormatArgs(item.quality, stagingDir, {
+      formatSelector: item.format_selector || '',
+      type: item.media_type || ''
+    });
 
     const runAttempt = async (binPath, { includeCookies = false, useEjsRemote = false } = {}) => {
       const args = buildYtDlpRunArgs({
@@ -514,6 +592,7 @@ module.exports = {
   PROGRESS_TEMPLATE,
   parseYtDlpOutputLine,
   mapYtDlpError,
+  sanitizeFormatSelector,
   buildFormatArgs,
   buildYtDlpRunArgs,
   probeFormatsViaYtDlp,

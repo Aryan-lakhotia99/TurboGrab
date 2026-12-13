@@ -21,7 +21,7 @@ if (!fs.existsSync(DOWNLOAD_DIR)) fs.mkdirSync(DOWNLOAD_DIR, { recursive: true }
 const DEFAULT_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
 const WINDOWS_RESERVED_RE = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
 const MAX_FORMAT_PROBE_CACHE = 100;
-const FORMAT_PROBE_TTL_MS = 120000;
+const FORMAT_PROBE_TTL_MS = 8 * 60 * 1000; // 8 minutes cache for probed video formats
 
 function sanitizeHeaderValue(val) {
   if (typeof val !== 'string') return '';
@@ -534,34 +534,31 @@ class DownloadManager {
     let tierClass = '';
     if (h >= 4320) {
       badge = '8K';
-      label = `8K Ultra HD (${h}p)`;
+      label = `8K (${h}p)`;
       tierClass = 'q-4k';
     } else if (h >= 2160) {
       badge = '4K';
-      label = `4K Ultra HD (${h}p)`;
+      label = `4K (${h}p)`;
       tierClass = 'q-4k';
     } else if (h >= 1440) {
-      badge = '2K';
-      label = `2K Quad HD (${h}p)`;
+      badge = `${h}p`;
+      label = `2K (${h}p)`;
       tierClass = 'q-2k';
     } else if (h >= 1080) {
       badge = `${h}p`;
-      label = `Full HD ${h}p`;
+      label = `${h}p`;
       tierClass = 'q-hd';
     } else if (h >= 720) {
       badge = `${h}p`;
-      label = `HD ${h}p`;
+      label = `${h}p`;
       tierClass = 'q-hd';
-    } else if (h >= 480) {
-      badge = `${h}p`;
-      label = `Standard ${h}p`;
-    } else if (h >= 360) {
-      badge = `${h}p`;
-      label = `Fast ${h}p`;
     } else {
       badge = `${h}p`;
-      label = `Low ${h}p`;
+      label = `${h}p`;
     }
+    const formatSelector = h > 0
+      ? `bestvideo[height<=${h}]+bestaudio/best[height<=${h}]/bv*[height<=${h}]+ba/b[height<=${h}]`
+      : 'bestvideo+bestaudio/best';
     return {
       value: `${h}p`,
       height: h,
@@ -569,6 +566,8 @@ class DownloadManager {
       label,
       tierClass,
       isAudio: false,
+      type: 'video',
+      formatSelector,
       ...extra
     };
   }
@@ -583,14 +582,19 @@ class DownloadManager {
 
     const hasCustomAuth = Boolean(options && (options.cookies || options.authorization || options.referrer));
     const cached = !hasCustomAuth ? this.formatProbeCache.get(url) : null;
-    if (cached && Date.now() - cached.ts < 120000) {
+    if (cached && Date.now() - cached.ts < FORMAT_PROBE_TTL_MS) {
       return cached.data;
     }
 
     let result = null;
+    const lowerUrl = url.toLowerCase();
+    const isDirectPlaylist = lowerUrl.includes('.m3u8');
+    const isDirectDash = lowerUrl.includes('.mpd');
+    const isKnownDirectFile = /\.(mp4|mkv|webm|mov|avi|mp3|m4a|zip|rar|7z|pdf|exe|msi|iso)(\?|$)/i.test(lowerUrl);
+
     if (isYouTubeUrl(url)) {
       result = await this.probeFormatsViaYtDlp(url);
-    } else if (url.toLowerCase().includes('.m3u8')) {
+    } else if (isDirectPlaylist) {
       const hlsInfo = await streamDemuxer.probeHlsVariants(url, options);
       if (!hlsInfo.hasVideo && hlsInfo.hasAudio) {
         result = {
@@ -606,7 +610,7 @@ class DownloadManager {
           maxHeight: 0,
           maxQualityLabel: 'AUDIO',
           formats: [
-            { value: 'audio', height: 0, badge: 'M4A', label: 'Audio Track Only (.m4a)', tierClass: 'q-audio', isAudio: true }
+            { value: 'audio', height: 0, badge: 'M4A', label: 'Audio Only', tierClass: 'q-audio', isAudio: true, type: 'audio', formatSelector: 'bestaudio/best', isMax: true }
           ]
         };
       } else {
@@ -617,17 +621,21 @@ class DownloadManager {
           }
         }
         const sortedHeights = Array.from(byHeight.values()).sort((a, b) => b.height - a.height);
-        const formats = sortedHeights.map((v) =>
-          this.formatQualityEntry(v.height, { bandwidth: v.bandwidth })
-        );
+        const formats = sortedHeights.map((v, idx) => ({
+          ...this.formatQualityEntry(v.height, { bandwidth: v.bandwidth }),
+          isMax: idx === 0
+        }));
         if (formats.length === 0) {
           formats.push({
             value: 'best',
             height: 0,
             badge: 'HLS',
-            label: `Best Available HLS (${hlsInfo.segmentCount || 'Master'} segments)`,
+            label: `Best Available (${hlsInfo.segmentCount || 'Master'} segments)`,
             tierClass: 'q-hd',
-            isAudio: false
+            isAudio: false,
+            type: 'video',
+            formatSelector: 'bestvideo+bestaudio/best',
+            isMax: true
           });
         }
         if (hlsInfo.hasAudio) {
@@ -635,9 +643,12 @@ class DownloadManager {
             value: 'audio',
             height: 0,
             badge: 'M4A',
-            label: 'Audio Track Only (.m4a)',
+            label: 'Audio Only',
             tierClass: 'q-audio',
-            isAudio: true
+            isAudio: true,
+            type: 'audio',
+            formatSelector: 'bestaudio/best',
+            isMax: false
           });
         }
         result = {
@@ -655,7 +666,7 @@ class DownloadManager {
           formats
         };
       }
-    } else if (url.toLowerCase().includes('.mpd')) {
+    } else if (isDirectDash) {
       result = {
         success: true,
         isYouTube: false,
@@ -664,9 +675,11 @@ class DownloadManager {
         maxHeight: 0,
         maxQualityLabel: 'DASH',
         formats: [
-          { value: 'best', height: 0, badge: 'DASH', label: 'Best Available DASH Stream', tierClass: 'q-hd', isAudio: false }
+          { value: 'best', height: 0, badge: 'DASH', label: 'Best Available DASH Stream', tierClass: 'q-hd', isAudio: false, type: 'video', formatSelector: 'bestvideo+bestaudio/best', isMax: true }
         ]
       };
+    } else if (options.allowYtDlpFallback && !isKnownDirectFile && !urlRouter.isTelegramUrl(url)) {
+      result = await this.probeFormatsViaYtDlp(url);
     } else {
       result = {
         success: true,
@@ -1025,12 +1038,24 @@ class DownloadManager {
       } catch (_) {}
     }
 
-    const wantsAudioHls = String(quality || '').toLowerCase() === 'audio' && !isYouTubeUrl(url);
+    const reqFormatSelector = ytdlpWorker.sanitizeFormatSelector(params.formatSelector || params.format_selector || '');
+    const reqType = String(params.type || '').toLowerCase() === 'audio' || params.audioOnly || String(quality || '').toLowerCase() === 'audio'
+      ? 'audio'
+      : 'video';
+    const isForceYtDlp = Boolean(
+      params.forceYtDlp ||
+      (reqFormatSelector && !url.toLowerCase().includes('.m3u8') && !url.toLowerCase().includes('.mpd') && route.engine !== 'tdl')
+    );
+
+    const wantsAudioHls = reqType === 'audio' && !isYouTubeUrl(url) && !isForceYtDlp;
+    const wantsAudioYtDlp = reqType === 'audio' && (isYouTubeUrl(url) || isForceYtDlp);
     const defaultFallback = wantsAudioHls
       ? `audio_${Date.now()}.m4a`
-      : (is_stream || isYouTubeUrl(url))
-        ? `video_${Date.now()}.mp4`
-        : `download_${Date.now()}`;
+      : wantsAudioYtDlp
+        ? `audio_${Date.now()}.mp3`
+        : (is_stream || isYouTubeUrl(url) || isForceYtDlp)
+          ? `video_${Date.now()}.mp4`
+          : `download_${Date.now()}`;
     filename = sanitizeFilename(filename || defaultFallback, defaultFallback);
 
     const isYT = route.engine === 'ytdlp';
@@ -1042,12 +1067,20 @@ class DownloadManager {
     }
 
     const ext = path.extname(filename);
-    if (!ext && wantsAudioHls) {
-      filename += '.m4a';
-    } else if (!ext && !isTdl && (is_stream || isYouTubeUrl(url))) {
-      filename += '.mp4';
-    } else if (wantsAudioHls && ext.toLowerCase() === '.mp4') {
-      filename = `${path.basename(filename, ext)}.m4a`;
+    const hasKnownMediaExt = /\.(mp4|mkv|webm|mov|avi|flv|mp3|m4a|aac|opus|wav|flac)$/i.test(filename);
+    if (wantsAudioYtDlp) {
+      if (ext.toLowerCase() !== '.mp3') {
+        const base = hasKnownMediaExt ? path.basename(filename, ext) : filename;
+        filename = `${base}.mp3`;
+      }
+    } else if (wantsAudioHls) {
+      if (!ext || ext.toLowerCase() === '.mp4') {
+        filename = `${ext ? path.basename(filename, ext) : filename}.m4a`;
+      }
+    } else if (!isTdl && (isYT || isForceYtDlp || (!ext && is_stream))) {
+      if (!hasKnownMediaExt) {
+        filename += '.mp4';
+      }
     }
 
     const explicitFolder = destination_folder || (destination_path ? path.dirname(destination_path) : null);
@@ -1110,7 +1143,12 @@ class DownloadManager {
       is_stream: isStream,
       connections: numConns,
       mode: effectiveMode,
-      quality: quality || '1080p',
+      quality: reqType === 'audio'
+        ? 'audio'
+        : (quality || (Number(params.height) > 0 ? `${Math.round(Number(params.height))}p` : 'best')),
+      format_selector: reqFormatSelector || null,
+      media_type: reqType,
+      force_ytdlp: isForceYtDlp,
       telegram_opts: params.telegram_opts && typeof params.telegram_opts === 'object' ? { ...params.telegram_opts } : null,
       etag: null,
       last_modified: null,
@@ -1210,8 +1248,8 @@ class DownloadManager {
       return;
     }
 
-    // 2. YouTube downloader via managed yt-dlp + FFmpeg + JS runtime
-    if (route.engine === 'ytdlp') {
+    // 2. YouTube / yt-dlp video downloader via managed yt-dlp + FFmpeg + JS runtime
+    if (route.engine === 'ytdlp' || item.force_ytdlp) {
       await this.downloadYouTubeVideo(item, abortCtrl);
       return;
     }

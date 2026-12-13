@@ -35,6 +35,8 @@ interface NewDownloadDraft {
   authorization: string;
   isStream: boolean;
   quality: string;
+  formats?: NonNullable<InterceptPayload['formats']>;
+  maxQualityLabel?: string;
 }
 
 const EMPTY_DRAFT: NewDownloadDraft = {
@@ -47,6 +49,8 @@ const EMPTY_DRAFT: NewDownloadDraft = {
   authorization: '',
   isStream: false,
   quality: '',
+  formats: undefined,
+  maxQualityLabel: undefined,
 };
 
 export const App: React.FC = () => {
@@ -169,6 +173,8 @@ export const App: React.FC = () => {
         authorization: payload.authorization || '',
         isStream: Boolean(payload.is_stream ?? payload.isStream),
         quality: payload.quality || '',
+        formats: Array.isArray(payload.formats) && payload.formats.length > 0 ? payload.formats : undefined,
+        maxQualityLabel: payload.maxQualityLabel || undefined,
       });
     },
     [openNewDownloadWithDraft]
@@ -631,6 +637,8 @@ export const App: React.FC = () => {
           initialAuthorization={newDownloadDraft.authorization}
           initialIsStream={newDownloadDraft.isStream}
           initialQuality={newDownloadDraft.quality}
+          initialFormats={newDownloadDraft.formats}
+          initialMaxQualityLabel={newDownloadDraft.maxQualityLabel}
           onClose={closeNewDownloadModal}
           onStartDownload={handleStartDownload}
           isDark={isDark}
@@ -663,15 +671,18 @@ export const App: React.FC = () => {
           isOpen={isMediaSnifferOpen}
           onClose={() => setIsMediaSnifferOpen(false)}
           isDark={isDark}
-          onStartStreamDownload={async (url, quality, title) => {
+          onStartStreamDownload={async (url, quality, title, formatOption) => {
             try {
-              const ext = quality === 'audio' ? 'mp3' : 'mp4';
+              const isAudio = Boolean(formatOption?.isAudio || formatOption?.type === 'audio' || quality === 'audio');
+              const ext = isAudio ? 'mp3' : 'mp4';
               const base = title ? `${title}.${ext}` : `Stream_${quality}_${Date.now()}.${ext}`;
               await handleStartDownload({
                 url,
                 filename: base,
                 is_stream: true,
                 quality,
+                formatSelector: formatOption?.formatSelector,
+                type: formatOption?.type || (isAudio ? 'audio' : 'video'),
               });
             } catch (err) {
               notifyError('Failed to start stream download', err);

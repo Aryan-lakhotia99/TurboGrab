@@ -86,6 +86,20 @@ export interface InterceptPayload {
   connections?: number;
   mode?: 'normal' | 'high_speed' | 'smart';
   quality?: string;
+  formatSelector?: string;
+  formats?: {
+    value: string;
+    height?: number;
+    badge: string;
+    label: string;
+    isAudio?: boolean;
+    type?: 'video' | 'audio';
+    formatSelector?: string;
+    sizeLabel?: string;
+    fps?: number;
+    isMax?: boolean;
+  }[];
+  maxQualityLabel?: string;
 }
 
 export interface EngineStats {
