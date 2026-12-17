@@ -72,6 +72,7 @@ export const App: React.FC = () => {
     }
   });
   const [clipboardMonitorEnabled, setClipboardMonitorEnabled] = useState<boolean>(true);
+  const [queueMode, setQueueMode] = useState<'sequential' | 'parallel'>('parallel');
   const [isMiniMode, setIsMiniMode] = useState(false);
   const [selectedDownload, setSelectedDownload] = useState<DownloadItem | null>(null);
 
@@ -130,6 +131,30 @@ export const App: React.FC = () => {
       const next = !prev;
       api.setSetting('theme', next ? 'dark' : 'light').catch(() => {});
       return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    api.getAllSettings().then((s: Record<string, string>) => {
+      if (Number(s?.max_concurrent_downloads) === 1) {
+        setQueueMode('sequential');
+      } else {
+        setQueueMode('parallel');
+      }
+    }).catch(() => {});
+  }, []);
+
+  const handleToggleQueueMode = useCallback(() => {
+    setQueueMode((prev) => {
+      const nextMode: 'sequential' | 'parallel' = prev === 'sequential' ? 'parallel' : 'sequential';
+      const nextCount = nextMode === 'sequential' ? '1' : '3';
+      api.setSetting('max_concurrent_downloads', nextCount).catch(() => {});
+      toast.success(
+        nextMode === 'sequential'
+          ? 'Sequential queue: downloading 1 file at a time'
+          : 'Parallel queue: downloading up to 3 files at a time'
+      );
+      return nextMode;
     });
   }, []);
 
@@ -515,6 +540,8 @@ export const App: React.FC = () => {
             onBulkPause={handleBulkPause}
             onBulkResume={handleBulkResume}
             onBulkClearCompleted={() => handleBulkDelete(true)}
+            queueMode={queueMode}
+            onToggleQueueMode={handleToggleQueueMode}
             isMiniMode={isMiniMode}
             onToggleMiniMode={handleToggleMiniMode}
             isDark={isDark}

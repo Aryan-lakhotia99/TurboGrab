@@ -8,6 +8,7 @@ import {
   Gauge,
   MoreHorizontal,
   Layers,
+  ListOrdered,
   Calendar,
   Radio,
   Minimize2,
@@ -39,6 +40,8 @@ interface NavbarProps {
   onBulkPause: () => void;
   onBulkResume: () => void;
   onBulkClearCompleted: () => void;
+  queueMode: 'sequential' | 'parallel';
+  onToggleQueueMode: () => void;
   isMiniMode: boolean;
   onToggleMiniMode: () => void;
   isDark?: boolean;
@@ -57,6 +60,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onBulkPause,
   onBulkResume,
   onBulkClearCompleted,
+  queueMode,
+  onToggleQueueMode,
   isMiniMode,
   onToggleMiniMode,
 }) => {
@@ -129,6 +134,33 @@ export const Navbar: React.FC<NavbarProps> = ({
             </Button>
           </TooltipTrigger>
           <TooltipContent>Remove completed rows from queue</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant={queueMode === 'sequential' ? 'secondary' : 'ghost'}
+              size="sm"
+              aria-label={queueMode === 'sequential' ? 'Sequential Queue (1 at a time)' : 'Parallel Queue (3 at a time)'}
+              onClick={onToggleQueueMode}
+              className="h-7 px-2 text-xs gap-1.5 text-muted-foreground hover:text-foreground"
+            >
+              {queueMode === 'sequential' ? (
+                <ListOrdered className="h-3.5 w-3.5 stroke-[1.5] text-primary" />
+              ) : (
+                <Layers className="h-3.5 w-3.5 stroke-[1.5]" />
+              )}
+              <span className="hidden md:inline">
+                {queueMode === 'sequential' ? 'Sequential (1)' : 'Parallel (3)'}
+              </span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>
+            {queueMode === 'sequential'
+              ? 'Sequential: downloading 1 file at a time (click for Parallel)'
+              : 'Parallel: downloading up to 3 files at once (click for Sequential)'}
+          </TooltipContent>
         </Tooltip>
 
         <div className="h-4 w-px bg-border mx-0.5" />
